@@ -663,9 +663,13 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 INSTALL_APK -> {
                     val path = call.arguments as? String
-                    val file = path?.let { canonicalAppScopedFile(it) }
-                    if (file == null || !file.isFile) {
-                        result.error("invalid_source", "The APK is outside app-scoped storage", null)
+                    val file = path?.let { canonicalInstallableApk(it) }
+                    if (file == null) {
+                        result.error(
+                            "invalid_source",
+                            "The installer must be an .apk inside the app's own storage",
+                            null
+                        )
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                         !packageManager.canRequestPackageInstalls()
                     ) {
@@ -738,6 +742,21 @@ class MainActivity : FlutterFragmentActivity() {
             allowedRoots.any { root ->
                 candidate == root || candidate.path.startsWith(root.path + File.separator)
             }
+        }
+    }
+
+    /// The in-app updater downloads into the cache directory, which `canonicalAppScopedFile`
+    /// rejects on purpose (it guards file import/export), so installation checks its own rules:
+    /// a regular `.apk` inside one of the app's own directories.
+    private fun canonicalInstallableApk(path: String): File? {
+        val file = runCatching { File(path).canonicalFile }.getOrNull() ?: return null
+        val allowedRoots = listOfNotNull(cacheDir, filesDir, getExternalCacheDir(), getExternalFilesDir(null))
+            .mapNotNull { runCatching { it.canonicalFile }.getOrNull() }
+        val inside = allowedRoots.any { root ->
+            file.path.startsWith(root.path + File.separator)
+        }
+        return file.takeIf {
+            inside && it.isFile && it.name.endsWith(".apk", ignoreCase = true)
         }
     }
 
