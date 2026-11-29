@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -70,6 +72,9 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
   String _error = '';
   bool _cancelRequested = false;
 
+  /// The APK of this attempt, kept so "Retry" after a failed install does not download 60 MB again.
+  File? _downloaded;
+
   /// Asset URL for this device, or null when the architecture is unknown.
   String? get _assetUrl => apkAssetUrl(widget.result.url);
 
@@ -80,48 +85,62 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
       await launchUrl(Uri.parse(widget.result.url));
       return;
     }
-    setState(() {
-      _phase = _Phase.downloading;
-      _received = 0;
-      _total = 0;
-      _error = '';
-      _cancelRequested = false;
-    });
+    var file = _downloaded;
+    if (file == null || !await file.exists() || await file.length() == 0) {
+      setState(() {
+        _phase = _Phase.downloading;
+        _received = 0;
+        _total = 0;
+        _error = '';
+        _cancelRequested = false;
+      });
+      try {
+        file = await downloadApk(
+          url,
+          cancelled: () => _cancelRequested,
+          onProgress: (received, total) {
+            if (!mounted) return;
+            setState(() {
+              _received = received;
+              _total = total;
+            });
+          },
+        );
+        _downloaded = file;
+      } on PlatformException catch (e) {
+        _failWith(e.code == 'install_permission'
+            ? translate('Allow installing apps from this source, then tap retry')
+            : (e.message ?? e.code));
+        return;
+      } catch (e) {
+        if (isDownloadCancelled(e)) {
+          if (mounted) setState(() => _phase = _Phase.ready);
+          return;
+        }
+        _failWith(e.toString());
+        return;
+      }
+    }
+    if (!mounted) return;
     try {
-      final file = await downloadApk(
-        url,
-        cancelled: () => _cancelRequested,
-        onProgress: (received, total) {
-          if (!mounted) return;
-          setState(() {
-            _received = received;
-            _total = total;
-          });
-        },
-      );
-      if (!mounted) return;
       await installApk(file.path);
       if (!mounted) return;
       setState(() => _phase = _Phase.installed);
     } on PlatformException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _phase = _Phase.failed;
-        _error = e.code == 'install_permission'
-            ? translate('Allow installing apps from this source, then tap retry')
-            : (e.message ?? e.code);
-      });
+      _failWith(e.code == 'install_permission'
+          ? translate('Allow installing apps from this source, then tap retry')
+          : (e.message ?? e.code));
     } catch (e) {
-      if (!mounted) return;
-      if (isDownloadCancelled(e)) {
-        setState(() => _phase = _Phase.ready);
-        return;
-      }
-      setState(() {
-        _phase = _Phase.failed;
-        _error = e.toString();
-      });
+      _failWith(e.toString());
     }
+  }
+
+  void _failWith(String message) {
+    if (!mounted) return;
+    setState(() {
+      _phase = _Phase.failed;
+      _error = message;
+    });
   }
 
   String get _progressText {
