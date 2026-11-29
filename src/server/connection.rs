@@ -2603,17 +2603,21 @@ impl Connection {
         #[cfg(windows)]
         let mut switch_error: Option<String> = None;
         #[cfg(windows)]
+        // Password first: it is the credential most accounts really have, and a log showed a
+        // stored account password being accepted only on the second attempt (the first one after
+        // a provider switch lands before the field takes focus), so every candidate is retried
+        // once. The PIN pad is only worth a try when the value could be one.
+        #[cfg(windows)]
         let candidates = {
-            let mut list: Vec<&str> = Vec::new();
             let digits = password.chars().all(|c| c.is_ascii_digit());
+            let mut list: Vec<(&str, u8)> = vec![(crate::platform::LOGON_PROVIDER_PASSWORD, 2)];
             if digits && (4..=8).contains(&password.len()) {
-                list.push(crate::platform::LOGON_PROVIDER_PIN);
+                list.push((crate::platform::LOGON_PROVIDER_PIN, 1));
             }
-            list.push(crate::platform::LOGON_PROVIDER_PASSWORD);
             list
         };
         #[cfg(windows)]
-        for (index, provider) in candidates.iter().enumerate() {
+        for (index, (provider, attempts)) in candidates.iter().enumerate() {
             let (current_guid, current_kind) = crate::platform::last_logon_provider();
             crate::diagnostics::log(
                 "os-login",
@@ -2640,25 +2644,42 @@ impl Connection {
                     }
                 }
             }
-            if self.type_credential_at_logon(&password).await {
-                // Put the sign-in method the machine had back: a working fingerprint setup should
-                // not be silently replaced by a text prompt. Windows rewrites the value itself when
-                // it finishes a logon, hence the wait before fighting it.
-                if let Some(previous) = restore_provider.as_deref() {
-                    time::sleep(Duration::from_millis(1500)).await;
-                    match crate::platform::restore_logon_provider(previous) {
-                        Ok(()) => crate::diagnostics::log(
-                            "os-login",
-                            &format!("logon provider restored to {previous}"),
-                        ),
-                        Err(e) => {
-                            log::warn!("Cannot restore the logon provider: {e}");
-                            crate::diagnostics::log("os-login", &format!("restore failed: {e}"));
+            for attempt in 0..*attempts {
+                if attempt > 0 {
+                    crate::diagnostics::log("os-login", "retrying the same credential field");
+                }
+                if self.type_credential_at_logon(&password).await {
+                    // Put the sign-in method the machine had back: a working fingerprint setup
+                    // should not be silently replaced by a text prompt. Windows rewrites the value
+                    // itself when it finishes a logon, hence the wait before fighting it.
+                    if let Some(previous) = restore_provider.as_deref() {
+                        time::sleep(Duration::from_millis(1500)).await;
+                        match crate::platform::restore_logon_provider(previous) {
+                            Ok(()) => crate::diagnostics::log(
+                                "os-login",
+                                &format!("logon provider restored to {previous}"),
+                            ),
+                            Err(e) => {
+                                log::warn!("Cannot restore the logon provider: {e}");
+                                crate::diagnostics::log("os-login", &format!("restore failed: {e}"));
+                            }
                         }
                     }
+                    log::info!("OS credential accepted, the session is unlocked");
+                    return OsLoginOutcome::TypedUnlocked;
                 }
-                log::info!("OS credential accepted, the session is unlocked");
-                return OsLoginOutcome::TypedUnlocked;
+            }
+        }
+        // Nothing unlocked, so leave the machine as it was found: a failed attempt must not keep
+        // the logon screen on a provider the user does not use.
+        #[cfg(windows)]
+        if let Some(previous) = restore_provider.as_deref() {
+            match crate::platform::restore_logon_provider(previous) {
+                Ok(()) => crate::diagnostics::log(
+                    "os-login",
+                    &format!("logon provider restored to {previous} after the failed attempts"),
+                ),
+                Err(e) => crate::diagnostics::log("os-login", &format!("restore failed: {e}")),
             }
         }
         // No switch reached a text field at all: say why instead of claiming a wrong password.
