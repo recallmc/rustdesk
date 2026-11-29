@@ -1300,7 +1300,7 @@ const LOGON_UI_SUBKEY: &str =
 /// Classic password field.
 pub const LOGON_PROVIDER_PASSWORD: &str = "{60b78e88-ead8-445c-9cfd-0b87f74ea6cd}";
 /// Windows Hello PIN.
-const LOGON_PROVIDER_PIN: &str = "{D6886603-9D2F-4EB2-B667-1971041FA96B}";
+pub const LOGON_PROVIDER_PIN: &str = "{D6886603-9D2F-4EB2-B667-1971041FA96B}";
 /// Windows Hello biometrics (`BioCredProv.dll`).
 const LOGON_PROVIDER_BIOMETRIC: &str = "{BEC09223-B018-416D-A0AC-523971B639F5}";
 
@@ -1348,26 +1348,28 @@ pub fn last_logon_provider() -> (String, LogonProvider) {
     (guid, kind)
 }
 
-/// Point the logon screen at the password field and restart it so the change is visible.
+/// Point the logon screen at the credential UI named by `provider_guid` and restart it so the
+/// change is visible.
 ///
 /// Windows renders whichever provider `LastLoggedOnProvider` names, and reads that value when
 /// LogonUI starts, so the process has to be restarted; winlogon does that on its own. Needs
 /// administrator rights, which the service has.
 ///
-/// Returns the provider that was replaced, so the caller can put it back afterwards.
-pub fn switch_logon_screen_to_password() -> ResultType<Option<String>> {
-    let (guid, kind) = last_logon_provider();
-    if kind == LogonProvider::Password {
+/// Returns the provider that was replaced, so the caller can put it back afterwards. `None` means
+/// the screen already showed the requested provider and nothing was touched.
+pub fn switch_logon_screen_to(provider_guid: &str) -> ResultType<Option<String>> {
+    let (current_guid, kind) = last_logon_provider();
+    if current_guid.eq_ignore_ascii_case(provider_guid) {
         return Ok(None);
     }
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let key = hklm
         .open_subkey_with_flags(LOGON_UI_SUBKEY, KEY_SET_VALUE)
         .map_err(|e| anyhow!("cannot open the LogonUI key for writing: {e}"))?;
-    key.set_value("LastLoggedOnProvider", &LOGON_PROVIDER_PASSWORD)
+    key.set_value("LastLoggedOnProvider", &provider_guid)
         .map_err(|e| anyhow!("cannot write LastLoggedOnProvider: {e}"))?;
     log::info!(
-        "Logon provider {} switched to the password provider",
+        "Logon provider {} switched to {provider_guid}",
         kind.label()
     );
     restart_logon_ui()?;
@@ -1376,7 +1378,7 @@ pub fn switch_logon_screen_to_password() -> ResultType<Option<String>> {
         std::thread::sleep(std::time::Duration::from_millis(250));
         if get_pids("LogonUI.exe").map(|pids| !pids.is_empty()).unwrap_or(false) {
             std::thread::sleep(std::time::Duration::from_millis(900));
-            return Ok(Some(guid));
+            return Ok(Some(current_guid));
         }
     }
     bail!("the logon screen did not come back after the provider switch")
