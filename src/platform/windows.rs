@@ -1353,10 +1353,12 @@ pub fn last_logon_provider() -> (String, LogonProvider) {
 /// Windows renders whichever provider `LastLoggedOnProvider` names, and reads that value when
 /// LogonUI starts, so the process has to be restarted; winlogon does that on its own. Needs
 /// administrator rights, which the service has.
-pub fn switch_logon_screen_to_password() -> ResultType<()> {
-    let (_, kind) = last_logon_provider();
+///
+/// Returns the provider that was replaced, so the caller can put it back afterwards.
+pub fn switch_logon_screen_to_password() -> ResultType<Option<String>> {
+    let (guid, kind) = last_logon_provider();
     if kind == LogonProvider::Password {
-        return Ok(());
+        return Ok(None);
     }
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let key = hklm
@@ -1374,10 +1376,28 @@ pub fn switch_logon_screen_to_password() -> ResultType<()> {
         std::thread::sleep(std::time::Duration::from_millis(250));
         if get_pids("LogonUI.exe").map(|pids| !pids.is_empty()).unwrap_or(false) {
             std::thread::sleep(std::time::Duration::from_millis(900));
-            return Ok(());
+            return Ok(Some(guid));
         }
     }
     bail!("the logon screen did not come back after the provider switch")
+}
+
+/// Put `guid` back as the provider the next logon screen shows.
+///
+/// No restart: the value is read when LogonUI starts, and the next lock starts a fresh one, so the
+/// user's own sign-in method (usually Windows Hello) is back without touching the current session.
+pub fn restore_logon_provider(guid: &str) -> ResultType<()> {
+    if guid.is_empty() {
+        return Ok(());
+    }
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let key = hklm
+        .open_subkey_with_flags(LOGON_UI_SUBKEY, KEY_SET_VALUE)
+        .map_err(|e| anyhow!("cannot open the LogonUI key for writing: {e}"))?;
+    key.set_value("LastLoggedOnProvider", &guid)
+        .map_err(|e| anyhow!("cannot restore LastLoggedOnProvider: {e}"))?;
+    log::info!("Logon provider restored to {guid}");
+    Ok(())
 }
 
 /// Terminates LogonUI.exe, which winlogon restarts with the provider stored in the registry.
