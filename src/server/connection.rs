@@ -2597,6 +2597,8 @@ impl Connection {
         // field, so typing goes nowhere. Point the logon screen at the password provider first,
         // and stop with a reason when that cannot be done.
         #[cfg(windows)]
+        let mut restore_provider: Option<String> = None;
+        #[cfg(windows)]
         {
             let (guid, kind) = crate::platform::last_logon_provider();
             crate::diagnostics::log(
@@ -2605,10 +2607,13 @@ impl Connection {
             );
             if kind != crate::platform::LogonProvider::Password {
                 match crate::platform::switch_logon_screen_to_password() {
-                    Ok(()) => crate::diagnostics::log(
-                        "os-login",
-                        "logon screen switched to the password provider",
-                    ),
+                    Ok(previous) => {
+                        restore_provider = previous;
+                        crate::diagnostics::log(
+                            "os-login",
+                            "logon screen switched to the password provider",
+                        );
+                    }
                     Err(e) => {
                         log::error!("Cannot switch the logon screen to the password provider: {e}");
                         crate::diagnostics::log(
@@ -2674,11 +2679,27 @@ impl Connection {
         );
         if still_locked {
             log::info!("OS password typed, but the session is still locked");
-            OsLoginOutcome::TypedStillLocked
-        } else {
-            log::info!("OS password accepted, the session is unlocked");
-            OsLoginOutcome::TypedUnlocked
+            return OsLoginOutcome::TypedStillLocked;
         }
+        // The unlock worked, so put the sign-in method the machine had back: a working fingerprint
+        // setup should not be silently replaced by a password prompt. Windows rewrites the value
+        // itself when it finishes a logon, hence the short wait before fighting it.
+        #[cfg(windows)]
+        if let Some(previous) = restore_provider.as_deref() {
+            time::sleep(Duration::from_millis(1500)).await;
+            match crate::platform::restore_logon_provider(previous) {
+                Ok(()) => crate::diagnostics::log(
+                    "os-login",
+                    &format!("logon provider restored to {previous}"),
+                ),
+                Err(e) => {
+                    log::warn!("Cannot restore the logon provider: {e}");
+                    crate::diagnostics::log("os-login", &format!("restore failed: {e}"));
+                }
+            }
+        }
+        log::info!("OS password accepted, the session is unlocked");
+        OsLoginOutcome::TypedUnlocked
     }
 
     /// Tell the client what happened when it asked for the OS password to be typed.
