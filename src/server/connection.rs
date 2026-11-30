@@ -238,6 +238,24 @@ lazy_static::lazy_static! {
 pub static CLICK_TIME: AtomicI64 = AtomicI64::new(0);
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub static MOUSE_MOVE_TIME: AtomicI64 = AtomicI64::new(0);
+/// Set while a stored OS credential is being typed at the logon screen.
+///
+/// The client can ask twice in a row (once automatically on connect, once when the user taps the
+/// sign-in button). Two flows interleave their key presses and provider switches, which corrupts
+/// what ends up in the field, so only the first one runs and later ones are dropped.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+static OS_LOGIN_IN_PROGRESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Clears [`OS_LOGIN_IN_PROGRESS`] however the flow ends, including an early return.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+struct OsLoginGuard;
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+impl Drop for OsLoginGuard {
+    fn drop(&mut self) {
+        OS_LOGIN_IN_PROGRESS.store(false, Ordering::SeqCst);
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct ConnInner {
@@ -370,6 +388,8 @@ enum OsLoginOutcome {
     /// switched, so nothing was typed. Carries the reason.
     #[cfg_attr(not(windows), allow(dead_code))]
     ProviderSwitchFailed(String),
+    /// A previous request is still typing, so this one typed nothing and reports nothing.
+    AlreadyRunning,
 }
 pub struct Connection {
     inner: ConnInner,
@@ -2552,6 +2572,15 @@ impl Connection {
                 password.len()
             ),
         );
+        if OS_LOGIN_IN_PROGRESS.swap(true, Ordering::SeqCst) {
+            // Dropping the duplicate is the point: a second flow would type over the first one.
+            crate::diagnostics::log(
+                "os-login",
+                "dropped: another sign-in is already typing on this screen",
+            );
+            return OsLoginOutcome::AlreadyRunning;
+        }
+        let _guard = OsLoginGuard;
         if password.is_empty() {
             log::warn!("Auto login dropped: the stored OS password is empty");
             crate::diagnostics::log("os-login", "dropped: stored password is empty");
@@ -2753,6 +2782,11 @@ impl Connection {
     /// Tell the client what happened when it asked for the OS password to be typed.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     async fn send_os_login_result(&mut self, outcome: OsLoginOutcome) {
+        if matches!(outcome, OsLoginOutcome::AlreadyRunning) {
+            // This request never typed anything, so there is no result worth a dialog.
+            crate::diagnostics::log("os-login", "duplicate request dropped, nothing to report");
+            return;
+        }
         let mut msg = Message::new();
         let (res, reported) = match &outcome {
             OsLoginOutcome::TypedUnlocked => (
@@ -2800,6 +2834,8 @@ impl Connection {
                 },
                 "reported to client: not at login screen",
             ),
+            // Returned early above; kept so the match stays exhaustive.
+            OsLoginOutcome::AlreadyRunning => (Default::default(), "duplicate request"),
         };
         msg.set_message_box(res);
         crate::diagnostics::log("os-login", reported);
