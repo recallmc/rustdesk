@@ -75,16 +75,18 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
   /// The APK of this attempt, kept so "Retry" after a failed install does not download 60 MB again.
   File? _downloaded;
 
-  /// Asset URL for this device, or null when the architecture is unknown.
-  String? get _assetUrl => apkAssetUrl(widget.result.url);
+  /// Set when the release simply has no installer for this phone, so the action becomes
+  /// "open the release page" instead of a retry that cannot succeed.
+  bool _noInstaller = false;
 
   Future<void> _startDownload() async {
-    final url = _assetUrl;
-    if (url == null) {
-      // Unknown architecture: the release page is the only safe fallback.
+    final urls = apkAssetUrls(widget.result.url);
+    if (urls.isEmpty) {
+      // The release page does not look like a tag URL: nothing to download from here.
       await launchUrl(Uri.parse(widget.result.url));
       return;
     }
+    setState(() => _noInstaller = false);
     var file = _downloaded;
     if (file == null || !await file.exists() || await file.length() == 0) {
       setState(() {
@@ -95,22 +97,19 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
         _cancelRequested = false;
       });
       try {
-        file = await downloadApk(
-          url,
-          cancelled: () => _cancelRequested,
-          onProgress: (received, total) {
-            if (!mounted) return;
-            setState(() {
-              _received = received;
-              _total = total;
-            });
-          },
-        );
+        file = await _downloadFirstAvailable(urls);
         _downloaded = file;
       } on PlatformException catch (e) {
         _failWith(e.code == 'install_permission'
             ? translate('Allow installing apps from this source, then tap retry')
             : (e.message ?? e.code));
+        return;
+      } on ApkNotFound {
+        // A release can be published without the APK for this architecture. Say so instead of
+        // retrying a URL that will never exist, and offer the release page.
+        if (mounted) setState(() => _noInstaller = true);
+        _failWith(translate(
+            'This release has no installer for this phone. Open the release page instead.'));
         return;
       } catch (e) {
         if (isDownloadCancelled(e)) {
@@ -133,6 +132,31 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
     } catch (e) {
       _failWith(e.toString());
     }
+  }
+
+  /// Downloads the first candidate that exists, so a missing per-architecture asset falls back to
+  /// the universal one instead of failing the whole update.
+  Future<File> _downloadFirstAvailable(List<String> urls) async {
+    ApkNotFound? missing;
+    for (final url in urls) {
+      try {
+        return await downloadApk(
+          url,
+          cancelled: () => _cancelRequested,
+          onProgress: (received, total) {
+            if (!mounted) return;
+            setState(() {
+              _received = received;
+              _total = total;
+            });
+          },
+        );
+      } on ApkNotFound catch (e) {
+        missing = e;
+        continue;
+      }
+    }
+    throw missing ?? ApkNotFound(urls.last);
   }
 
   void _failWith(String message) {
@@ -205,9 +229,13 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
             child: Text(translate('Later')),
           ),
           FilledButton(
-            onPressed: _startDownload,
+            onPressed: _noInstaller
+                ? () => launchUrl(Uri.parse(widget.result.url))
+                : _startDownload,
             child: Text(
-              translate(_phase == _Phase.failed ? 'Retry' : 'Download and install'),
+              translate(_noInstaller
+                  ? 'Open release page'
+                  : (_phase == _Phase.failed ? 'Retry' : 'Download and install')),
             ),
           ),
         ],

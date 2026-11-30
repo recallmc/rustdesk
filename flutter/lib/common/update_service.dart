@@ -67,29 +67,44 @@ Future<UpdateCheckResult> checkUpdateNow() async {
   }
 }
 
-/// APK asset of [releasePageUrl] for this build's CPU architecture, or null when unknown.
+/// APK assets to try for [releasePageUrl], most specific first.
 ///
 /// Releases publish one APK per architecture under names like
 /// `rustdesk-1.5.12-aarch64-signed.apk`; the architecture comes from the Rust build so no
-/// Dart-side ABI table is needed.
-String? apkAssetUrl(String releasePageUrl) {
+/// Dart-side ABI table is needed. A build can be published without one of them (a runner failed
+/// on the release job), so the universal APK and finally the release page are used as fallbacks
+/// instead of leaving the user with a download that 404s.
+List<String> apkAssetUrls(String releasePageUrl) {
   final uri = Uri.tryParse(releasePageUrl);
-  if (uri == null) return null;
+  if (uri == null) return const [];
   final segments = uri.pathSegments;
-  if (segments.length < 2 || segments[segments.length - 2] != 'tag') return null;
+  if (segments.length < 2 || segments[segments.length - 2] != 'tag') return const [];
   final tag = segments.last;
-  if (tag.isEmpty) return null;
+  if (tag.isEmpty) return const [];
   final version = tag.startsWith('v') ? tag.substring(1) : tag;
+  final download =
+      uri.replace(pathSegments: [...segments.sublist(0, segments.length - 2), 'download', tag]);
+  final urls = <String>[];
   final arch = switch (bind.mainGetTargetArch()) {
     'aarch64' => 'aarch64',
     'arm' => 'armv7',
     'x86_64' => 'x86_64',
     _ => null,
   };
-  if (arch == null) return null;
-  final download =
-      uri.replace(pathSegments: [...segments.sublist(0, segments.length - 2), 'download', tag]);
-  return '$download/rustdesk-$version-$arch-signed.apk';
+  if (arch != null) {
+    urls.add('$download/rustdesk-$version-$arch-signed.apk');
+  }
+  urls.add('$download/rustdesk-$version-universal-signed.apk');
+  return urls;
+}
+
+/// Thrown when an APK asset is not part of the release, so the next candidate can be tried.
+class ApkNotFound implements Exception {
+  const ApkNotFound(this.url);
+  final String url;
+
+  @override
+  String toString() => 'Not published: $url';
 }
 
 /// Downloads [url] to a temporary file, reporting progress in bytes.
@@ -109,6 +124,9 @@ Future<File> downloadApk(
   IOSink? sink;
   try {
     final response = await client.send(http.Request('GET', Uri.parse(url)));
+    if (response.statusCode == 404) {
+      throw ApkNotFound(url);
+    }
     if (response.statusCode != 200) {
       throw Exception('HTTP ${response.statusCode}');
     }
