@@ -701,6 +701,15 @@ impl<T: InvokeUiSession> Session<T> {
         crate::client::os_login(pass, &platform, version, self.clone());
     }
 
+    /// Sends the OS password without asking the peer to report the outcome.
+    pub fn os_login_silent(&self, pass: String) {
+        let (platform, version) = {
+            let lc = self.lc.read().unwrap();
+            (lc.peer_platform(), lc.peer_version())
+        };
+        crate::client::os_login_silent(pass, &platform, version, self.clone());
+    }
+
     #[cfg(not(feature = "flutter"))]
     pub fn get_chatbox(&self) -> String {
         #[cfg(feature = "inline")]

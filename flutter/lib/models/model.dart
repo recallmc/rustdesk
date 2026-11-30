@@ -41,6 +41,7 @@ import 'package:vector_math/vector_math.dart' show Vector2;
 import '../common.dart';
 import '../common/biometric_gate.dart';
 import '../common/credential_store.dart';
+import '../common/os_login_autosend.dart';
 import '../utils/image.dart' as img;
 import '../common/widgets/dialog.dart';
 import 'input_model.dart';
@@ -349,6 +350,7 @@ class FfiModel with ChangeNotifier {
         setConnectionType(peerId, evt['secure'] == 'true',
             evt['direct'] == 'true', evt['stream_type'] ?? '');
         resetRestartReconnectState();
+        await _submitSavedOsPassword(sessionId, peerId);
       } else if (name == 'switch_display') {
         // switch display is kept for backward compatibility
         handleSwitchDisplay(evt, sessionId, peerId);
@@ -864,6 +866,22 @@ class FfiModel with ChangeNotifier {
       handleResolutions(peerId, evt['resolutions']);
     }
     notifyListeners();
+  }
+
+  /// Submits the saved OS password for a session that started from a fingerprint-verified tap.
+  ///
+  /// The permission comes from the tap itself, so the user does not have to authorise twice or
+  /// type the password by hand. The peer ignores the message when it is not showing a logon screen,
+  /// and this variant is silent, so an already unlocked remote is untouched and no dialog appears.
+  Future<void> _submitSavedOsPassword(SessionID sessionId, String peerId) async {
+    if (!OsLoginAutoSend.instance.consume(peerId)) return;
+    final password =
+        await bind.sessionGetOption(sessionId: sessionId, arg: 'os-password') ?? '';
+    if (password.isEmpty) return;
+    bind.sessionOsLoginSilent(sessionId: sessionId, value: password);
+    if (parent.target != null) {
+      showToast(translate('Sending the password to the remote computer...'));
+    }
   }
 
   /// Submits a previously saved credential for this peer, gated by a local biometric check.

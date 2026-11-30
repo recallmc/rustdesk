@@ -2733,6 +2733,21 @@ impl Connection {
     /// cleared first, because retrying must not append to it.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     async fn type_credential_at_logon(&self, password: &str) -> bool {
+        // The screen has to be re-read here, not only when the request arrived: a flow can take
+        // tens of seconds, and during that time the session may already be unlocked or the client
+        // may be gone. Return and Backspace would then land in whatever window has the focus --
+        // a browser among them, which is how a stray Return opens pages on an unlocked desktop.
+        if self.closed {
+            crate::diagnostics::log("os-login", "connection closed, not typing");
+            return false;
+        }
+        let still_at_logon = tokio::task::spawn_blocking(crate::platform::is_logon_screen)
+            .await
+            .unwrap_or(false);
+        if !still_at_logon {
+            crate::diagnostics::log("os-login", "no longer at the logon screen, not typing");
+            return false;
+        }
         let mut activate = KeyEvent::new();
         activate.mode = KeyboardMode::Legacy.into();
         activate.press = true;
@@ -2748,6 +2763,10 @@ impl Connection {
             self.input_key(backspace, true);
         }
         crate::diagnostics::log("os-login", "field cleared with Backspace before typing");
+        if self.closed {
+            crate::diagnostics::log("os-login", "connection closed before typing, stopped");
+            return false;
+        }
         let mut key_event = KeyEvent::new();
         key_event.mode = KeyboardMode::Legacy.into();
         key_event.press = true;

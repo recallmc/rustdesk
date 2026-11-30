@@ -13,6 +13,7 @@ import 'package:provider/provider.dart';
 
 import '../../common.dart';
 import '../../common/formatter/id_formatter.dart';
+import '../../common/os_login_autosend.dart';
 import '../../models/peer_model.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
@@ -1622,6 +1623,9 @@ Future<bool> _preAuthorizeSavedCredential(Peer peer) async {
   switch (outcome) {
     case BiometricOutcome.ok:
       store.authorize(peer.id);
+      // A verified tap also covers the remote's logon screen: the session submits the saved OS
+      // password as soon as it is ready, instead of stopping here and asking for it again.
+      OsLoginAutoSend.instance.authorize(peer.id);
       return true;
     case BiometricOutcome.cancelled:
       // Nothing is submitted; the user stays on the list.
