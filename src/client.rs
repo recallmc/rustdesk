@@ -4532,12 +4532,30 @@ fn is_peer_handling_os_login_with(platform: &str, version: i64) -> bool {
 /// the only reliable way to unlock a machine: keystrokes injected from this side land wherever
 /// the pointer happens to be, so they never reach the credential field.
 pub fn os_login(p: String, platform: &str, version: i64, interface: impl Interface) {
+    os_login_with(p, platform, version, true, interface)
+}
+
+/// Same as [`os_login`], but the peer stays silent about the result.
+///
+/// Used when the client sends the password on its own -- right after a fingerprint-verified tap --
+/// so a remote that happens to be unlocked does not pop a "not at the logon screen" dialog.
+pub fn os_login_silent(p: String, platform: &str, version: i64, interface: impl Interface) {
+    os_login_with(p, platform, version, false, interface)
+}
+
+fn os_login_with(
+    p: String,
+    platform: &str,
+    version: i64,
+    request: bool,
+    interface: impl Interface,
+) {
     if is_peer_handling_os_login_with(platform, version) {
         let mut msg_out = Message::new();
         msg_out.set_os_login(OSLogin {
             password: p,
             // The peer reports back what happened, so a failed sign in is not silent.
-            request: true,
+            request,
             ..Default::default()
         });
         interface.send(Data::Message(msg_out));

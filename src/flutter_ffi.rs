@@ -823,6 +823,15 @@ pub fn session_os_login(session_id: SessionID, value: String) {
     }
 }
 
+/// Same as [`session_os_login`] but the peer does not report the result back.
+///
+/// Used when the client submits the saved password on its own after a fingerprint-verified tap.
+pub fn session_os_login_silent(session_id: SessionID, value: String) {
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.os_login_silent(value);
+    }
+}
+
 // File Action
 pub fn session_read_remote_dir(session_id: SessionID, path: String, include_hidden: bool) {
     if let Some(session) = sessions::get_session_by_session_id(&session_id) {
