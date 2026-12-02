@@ -1,0 +1,5 @@
+; COM entry points LogonUI needs to find in the DLL.
+LIBRARY RemoteUnlockProvider
+EXPORTS
+    DllGetClassObject
+    DllCanUnloadNow
