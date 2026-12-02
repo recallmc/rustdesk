@@ -1,4 +1,4 @@
-# Registers the RemoteUnlock credential provider with the logon screen.
+﻿# Registers the RemoteUnlock credential provider with the logon screen.
 #
 # Run as administrator. The tile is only shown on the logon/unlock screen; uninstall with
 # uninstall.ps1 before removing RustDesk.
