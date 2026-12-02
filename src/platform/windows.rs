@@ -1376,7 +1376,12 @@ pub fn remote_unlock_provider_registered() -> bool {
 ///
 /// The provider runs inside LogonUI as SYSTEM, which is also what this service runs as, so a
 /// machine-scoped DPAPI blob is readable there and by nothing else on the box.
-pub fn set_remote_unlock_secret(user: &str, domain: &str, password: &str) -> ResultType<()> {
+pub fn set_remote_unlock_secret(
+    user: &str,
+    domain: &str,
+    password: &str,
+    ttl_secs: u64,
+) -> ResultType<()> {
     let wide: Vec<u16> = password.encode_utf16().collect();
     let mut input = DataBlob {
         cb_data: (wide.len() * 2) as u32,
@@ -1418,6 +1423,12 @@ pub fn set_remote_unlock_secret(user: &str, domain: &str, password: &str) -> Res
     };
     key.set_value("User", &user)?;
     key.set_value("Domain", &domain)?;
+    let expires_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+        + ttl_secs;
+    key.set_value("ExpiresAt", &expires_at)?;
     // winreg has no ToRegValue for bytes, so the binary value goes in raw.
     key.set_raw_value(
         "Secret",
@@ -1434,7 +1445,7 @@ pub fn set_remote_unlock_secret(user: &str, domain: &str, password: &str) -> Res
 pub fn clear_remote_unlock_secret() {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     if let Ok(key) = hklm.open_subkey_with_flags(REMOTE_UNLOCK_KEY, KEY_SET_VALUE) {
-        for name in ["Secret", "User", "Domain"] {
+        for name in ["Secret", "User", "Domain", "ExpiresAt"] {
             let _ = key.delete_value(name);
         }
     }

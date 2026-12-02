@@ -2757,7 +2757,9 @@ impl Connection {
             "os-login",
             &format!("credential provider: handing the password over for {domain}\\{user}"),
         );
-        if let Err(e) = crate::platform::set_remote_unlock_secret(&user, &domain, password) {
+        // Five minutes is far longer than the logon UI needs, and it stops a password from
+        // sitting there if this request dies half way through.
+        if let Err(e) = crate::platform::set_remote_unlock_secret(&user, &domain, password, 300) {
             crate::diagnostics::log("os-login", &format!("credential provider: store failed: {e}"));
             return None;
         }
@@ -2774,10 +2776,23 @@ impl Connection {
                 return None;
             }
         };
-        // LogonUI submits the tile on its own when a password is pending, so this only waits.
+        // LogonUI restarts before it reads the credential, and on a locked machine it first shows
+        // the curtain: one Return dismisses it and activates the tile that is already selected.
+        // Without this the tile sat idle for twelve seconds and the password expired first.
         let mut unlocked = false;
-        for attempt in 0..20 {
+        for attempt in 0..90 {
             time::sleep(Duration::from_millis(500)).await;
+            if (attempt == 6 || attempt == 24) && !self.closed {
+                let mut activate = KeyEvent::new();
+                activate.mode = KeyboardMode::Legacy.into();
+                activate.press = true;
+                activate.set_control_key(ControlKey::Return);
+                self.input_key(activate, true);
+                crate::diagnostics::log(
+                    "os-login",
+                    "credential provider: pressed Return to activate the tile",
+                );
+            }
             let still_locked = tokio::task::spawn_blocking(crate::platform::is_logon_screen)
                 .await
                 .unwrap_or(true);
@@ -2793,9 +2808,15 @@ impl Connection {
                 break;
             }
         }
-        crate::platform::clear_remote_unlock_secret();
-        if !unlocked {
-            crate::diagnostics::log("os-login", "credential provider: still locked, giving up");
+        // Only a used password is removed here: on a timeout it is better to let it expire than
+        // to delete it while LogonUI is still working through the sign-in.
+        if unlocked {
+            crate::platform::clear_remote_unlock_secret();
+        } else {
+            crate::diagnostics::log(
+                "os-login",
+                "credential provider: still locked, leaving the password to expire",
+            );
         }
         if let Some(previous) = switched {
             time::sleep(Duration::from_millis(1500)).await;

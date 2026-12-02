@@ -4,6 +4,8 @@
 #include <shlobj.h>
 #include <vector>
 
+#include <ctime>
+
 #include <cstdarg>
 #include <cstdio>
 
@@ -79,6 +81,14 @@ bool ReadString(HKEY key, const wchar_t* name, std::wstring& out) {
   return true;
 }
 
+bool ReadU64(HKEY key, const wchar_t* name, unsigned long long& out) {
+  DWORD bytes = sizeof(out);
+  DWORD type = 0;
+  return RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(&out), &bytes) ==
+             ERROR_SUCCESS &&
+         type == REG_QWORD;
+}
+
 bool ReadBlob(HKEY key, const wchar_t* name, std::vector<BYTE>& out) {
   DWORD bytes = 0;
   DWORD type = 0;
@@ -96,11 +106,22 @@ bool ReadPendingSecret(std::wstring& user, std::wstring& domain, std::wstring& p
     return false;
   }
   std::vector<BYTE> blob;
+  unsigned long long expires_at = 0;
+  // ExpiresAt is optional so a provider built today still works with a service that predates it.
   const bool have_values = ReadString(key, REMOTE_UNLOCK_VALUE_USER, user) &&
                            ReadString(key, REMOTE_UNLOCK_VALUE_DOMAIN, domain) &&
                            ReadBlob(key, REMOTE_UNLOCK_VALUE_SECRET, blob);
+  ReadU64(key, REMOTE_UNLOCK_VALUE_EXPIRES, expires_at);
   RegCloseKey(key);
   if (!have_values) return false;
+
+  // A password left behind by an abandoned attempt must not be usable hours later.
+  if (expires_at != 0 &&
+      std::time(nullptr) > static_cast<std::time_t>(expires_at)) {
+    LogProvider(L"pending secret expired, discarded");
+    ClearPendingSecret();
+    return false;
+  }
 
   DATA_BLOB in{static_cast<DWORD>(blob.size()), blob.data()};
   DATA_BLOB out{0, nullptr};

@@ -12,6 +12,7 @@
 #define REMOTE_UNLOCK_VALUE_USER L"User"
 #define REMOTE_UNLOCK_VALUE_DOMAIN L"Domain"
 #define REMOTE_UNLOCK_VALUE_SECRET L"Secret"  // REG_BINARY, CryptProtectData(CRYPTPROTECT_LOCAL_MACHINE)
+#define REMOTE_UNLOCK_VALUE_EXPIRES L"ExpiresAt"  // REG_QWORD, unix seconds
 
 // Module the DLL was loaded as, so the log lands next to it and not in LogonUI's own folder.
 void SetProviderModule(void* module_handle);
