@@ -386,6 +386,8 @@ IFACEMETHODIMP CRemoteUnlockProvider::GetCredentialCount(DWORD* count, DWORD* de
   // Sign in without a click only when the phone has already authorised this attempt.
   std::wstring user, domain, password;
   *auto_logon = ReadPendingSecret(user, domain, password) ? TRUE : FALSE;
+  LogProvider(L"GetCredentialCount: 1 credential, auto logon = %s",
+              *auto_logon ? L"yes" : L"no");
   return S_OK;
 }
 
@@ -461,12 +463,14 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
   if (reason == DLL_PROCESS_ATTACH) {
     g_module = module;
     DisableThreadLibraryCalls(module);
+    SetProviderModule(module);
   }
   return TRUE;
 }
 
 extern "C" HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void** ppv) {
   if (clsid != CLSID_RemoteUnlockProvider) return CLASS_E_CLASSNOTAVAILABLE;
+  LogProvider(L"DllGetClassObject: LogonUI asked for the provider");
   static CClassFactory* factory = new CClassFactory();
   if (!factory) return E_OUTOFMEMORY;
   return factory->QueryInterface(riid, ppv);

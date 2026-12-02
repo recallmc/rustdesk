@@ -9,16 +9,20 @@
 
 namespace {
 
+void* g_provider_module = nullptr;
+
 std::wstring LogPath() {
   static std::wstring cached;
   if (!cached.empty()) return cached;
   wchar_t exe[MAX_PATH] = {0};
-  if (GetModuleFileNameW(nullptr, exe, MAX_PATH) == 0) return L"";
+  if (GetModuleFileNameW(static_cast<HMODULE>(g_provider_module), exe, MAX_PATH) == 0) return L"";
   std::wstring dir(exe);
   const auto slash = dir.find_last_of(L'\\');
   if (slash == std::wstring::npos) return L"";
   dir.resize(slash);
-  cached = dir + L"\\diagnostics\\credential-provider.log";
+  const std::wstring diagnostics = dir + L"\\diagnostics";
+  CreateDirectoryW(diagnostics.c_str(), nullptr);  // fine if it already exists
+  cached = diagnostics + L"\\credential-provider.log";
   return cached;
 }
 
@@ -32,6 +36,8 @@ std::string Narrow(const wchar_t* text) {
 }
 
 }  // namespace
+
+void SetProviderModule(void* module_handle) { g_provider_module = module_handle; }
 
 void LogProvider(const wchar_t* format, ...) {
   const auto path = LogPath();

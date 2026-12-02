@@ -13,7 +13,10 @@
 #define REMOTE_UNLOCK_VALUE_DOMAIN L"Domain"
 #define REMOTE_UNLOCK_VALUE_SECRET L"Secret"  // REG_BINARY, CryptProtectData(CRYPTPROTECT_LOCAL_MACHINE)
 
-// Appends one line to <install dir>\diagnostics\credential-provider.log.
+// Module the DLL was loaded as, so the log lands next to it and not in LogonUI's own folder.
+void SetProviderModule(void* module_handle);
+
+// Appends one line to <dll dir>\diagnostics\credential-provider.log.
 // Hosts without that directory simply lose the message: logging must never break a logon.
 void LogProvider(const wchar_t* format, ...);
 
