@@ -1333,6 +1333,128 @@ fn get_hklm_string(subkey: &str, name: &str) -> Option<String> {
     hklm.open_subkey(subkey).ok()?.get_value(name).ok()
 }
 
+/// Our own credential provider (libs/credential-provider), registered as a logon tile.
+pub const REMOTE_UNLOCK_PROVIDER_GUID: &str = "{7F3C1B2A-9E44-4A51-9B0A-2D6C8E1F4A77}";
+
+const REMOTE_UNLOCK_KEY: &str = r"SOFTWARE\RustDesk\RemoteUnlock";
+
+#[repr(C)]
+struct DataBlob {
+    cb_data: u32,
+    pb_data: *mut u8,
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    #[link_name = "LocalFree"]
+    fn local_free(memory: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+}
+
+#[link(name = "crypt32")]
+extern "system" {
+    fn CryptProtectData(
+        data_in: *const DataBlob,
+        description: *const u16,
+        entropy: *const DataBlob,
+        reserved: *mut core::ffi::c_void,
+        prompt: *mut core::ffi::c_void,
+        flags: u32,
+        data_out: *mut DataBlob,
+    ) -> i32;
+}
+
+/// Whether the credential provider DLL is registered, so the logon screen can show its tile.
+pub fn remote_unlock_provider_registered() -> bool {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    hklm.open_subkey(format!(
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{REMOTE_UNLOCK_PROVIDER_GUID}"
+    ))
+    .is_ok()
+}
+
+/// Leaves `password` for the credential provider, protected with the machine key.
+///
+/// The provider runs inside LogonUI as SYSTEM, which is also what this service runs as, so a
+/// machine-scoped DPAPI blob is readable there and by nothing else on the box.
+pub fn set_remote_unlock_secret(user: &str, domain: &str, password: &str) -> ResultType<()> {
+    let wide: Vec<u16> = password.encode_utf16().collect();
+    let mut input = DataBlob {
+        cb_data: (wide.len() * 2) as u32,
+        pb_data: wide.as_ptr() as *mut u8,
+    };
+    let mut output = DataBlob {
+        cb_data: 0,
+        pb_data: std::ptr::null_mut(),
+    };
+    // CRYPTPROTECT_LOCAL_MACHINE = 0x4
+    let ok = unsafe {
+        CryptProtectData(
+            &mut input,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0x4,
+            &mut output,
+        )
+    };
+    if ok == 0 {
+        bail!(
+            "CryptProtectData failed: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+    let blob = unsafe {
+        let slice = std::slice::from_raw_parts(output.pb_data, output.cb_data as usize);
+        let copy = slice.to_vec();
+        local_free(output.pb_data as *mut core::ffi::c_void);
+        copy
+    };
+
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let (key, _) = match hklm.create_subkey(REMOTE_UNLOCK_KEY) {
+        Ok(pair) => pair,
+        Err(e) => bail!("cannot open {REMOTE_UNLOCK_KEY}: {e}"),
+    };
+    key.set_value("User", &user)?;
+    key.set_value("Domain", &domain)?;
+    // winreg has no ToRegValue for bytes, so the binary value goes in raw.
+    key.set_raw_value(
+        "Secret",
+        &winreg::RegValue {
+            bytes: blob,
+            vtype: REG_BINARY,
+        },
+    )?;
+    log::info!("Remote unlock secret stored for {domain}\\{user}");
+    Ok(())
+}
+
+/// Removes the stored password, so an unused or finished attempt cannot be replayed.
+pub fn clear_remote_unlock_secret() {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    if let Ok(key) = hklm.open_subkey_with_flags(REMOTE_UNLOCK_KEY, KEY_SET_VALUE) {
+        for name in ["Secret", "User", "Domain"] {
+            let _ = key.delete_value(name);
+        }
+    }
+}
+
+/// Account the logon screen last showed, split into (domain, user).
+pub fn last_logged_on_account() -> Option<(String, String)> {
+    let value = get_hklm_string(LOGON_UI_SUBKEY, "LastLoggedOnUser")?;
+    let (domain, user) = value.split_once('\\')?;
+    if user.is_empty() {
+        return None;
+    }
+    let domain = if domain == "." {
+        std::env::var("COMPUTERNAME").unwrap_or_else(|_| ".".to_owned())
+    } else {
+        domain.to_owned()
+    };
+    Some((domain, user.to_owned()))
+}
+
 /// Provider the logon screen shows, with the raw GUID for diagnostics.
 pub fn last_logon_provider() -> (String, LogonProvider) {
     let guid = get_hklm_string(LOGON_UI_SUBKEY, "LastLoggedOnProvider").unwrap_or_default();
