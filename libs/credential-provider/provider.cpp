@@ -82,7 +82,7 @@ HRESULT KerbUnlockLogonPack(const KERB_INTERACTIVE_UNLOCK_LOGON& logon, BYTE** b
                             DWORD* size) {
   const DWORD struct_size = sizeof(KERB_INTERACTIVE_UNLOCK_LOGON);
   const DWORD user_bytes = logon.Logon.UserName.Length;
-  const DWORD domain_bytes = logon.Logon.DomainName.Length;
+  const DWORD domain_bytes = logon.Logon.LogonDomainName.Length;
   const DWORD password_bytes = logon.Logon.Password.Length;
   *size = struct_size + user_bytes + domain_bytes + password_bytes + 3 * sizeof(wchar_t);
   *buffer = static_cast<BYTE*>(CoTaskMemAlloc(*size));
@@ -98,10 +98,10 @@ HRESULT KerbUnlockLogonPack(const KERB_INTERACTIVE_UNLOCK_LOGON& logon, BYTE** b
   memcpy(cursor, logon.Logon.UserName.Buffer, user_bytes);
   cursor += user_bytes + sizeof(wchar_t);
 
-  packed->Logon.DomainName.Buffer = reinterpret_cast<LPWSTR>(cursor);
-  packed->Logon.DomainName.Length = static_cast<USHORT>(domain_bytes);
-  packed->Logon.DomainName.MaximumLength = static_cast<USHORT>(domain_bytes + sizeof(wchar_t));
-  memcpy(cursor, logon.Logon.DomainName.Buffer, domain_bytes);
+  packed->Logon.LogonDomainName.Buffer = reinterpret_cast<LPWSTR>(cursor);
+  packed->Logon.LogonDomainName.Length = static_cast<USHORT>(domain_bytes);
+  packed->Logon.LogonDomainName.MaximumLength = static_cast<USHORT>(domain_bytes + sizeof(wchar_t));
+  memcpy(cursor, logon.Logon.LogonDomainName.Buffer, domain_bytes);
   cursor += domain_bytes + sizeof(wchar_t);
 
   packed->Logon.Password.Buffer = reinterpret_cast<LPWSTR>(cursor);
@@ -198,30 +198,6 @@ class CRemoteUnlockCredential final : public ICredentialProviderCredential2 {
     return *bitmap ? S_OK : E_FAIL;
   }
 
-  IFACEMETHODIMP GetFieldDescriptorCount(DWORD* count) override {
-    if (!count) return E_INVALIDARG;
-    *count = 1;
-    return S_OK;
-  }
-
-  IFACEMETHODIMP GetFieldDescriptorAt(
-      DWORD index, CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR** descriptor) override {
-    if (!descriptor) return E_INVALIDARG;
-    *descriptor = nullptr;
-    if (index != 0) return E_INVALIDARG;
-    auto* copy = static_cast<CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR*>(
-        CoTaskMemAlloc(sizeof(CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR)));
-    if (!copy) return E_OUTOFMEMORY;
-    *copy = kTileField;
-    const HRESULT hr = SHStrDupW(kTileField.pszLabel, &copy->pszLabel);
-    if (FAILED(hr)) {
-      CoTaskMemFree(copy);
-      return hr;
-    }
-    *descriptor = copy;
-    return S_OK;
-  }
-
   IFACEMETHODIMP GetCheckboxValue(DWORD, BOOL*, PWSTR*) override { return E_NOTIMPL; }
   IFACEMETHODIMP GetComboBoxValueCount(DWORD, DWORD*, DWORD*) override { return E_NOTIMPL; }
   IFACEMETHODIMP GetComboBoxValueAt(DWORD, DWORD, PWSTR*) override { return E_NOTIMPL; }
@@ -254,9 +230,9 @@ class CRemoteUnlockCredential final : public ICredentialProviderCredential2 {
     logon.Logon.UserName.Buffer = const_cast<LPWSTR>(user.c_str());
     logon.Logon.UserName.Length = static_cast<USHORT>(user.size() * sizeof(wchar_t));
     logon.Logon.UserName.MaximumLength = logon.Logon.UserName.Length + sizeof(wchar_t);
-    logon.Logon.DomainName.Buffer = const_cast<LPWSTR>(domain.c_str());
-    logon.Logon.DomainName.Length = static_cast<USHORT>(domain.size() * sizeof(wchar_t));
-    logon.Logon.DomainName.MaximumLength = logon.Logon.DomainName.Length + sizeof(wchar_t);
+    logon.Logon.LogonDomainName.Buffer = const_cast<LPWSTR>(domain.c_str());
+    logon.Logon.LogonDomainName.Length = static_cast<USHORT>(domain.size() * sizeof(wchar_t));
+    logon.Logon.LogonDomainName.MaximumLength = logon.Logon.LogonDomainName.Length + sizeof(wchar_t);
     logon.Logon.Password.Buffer = const_cast<LPWSTR>(password.c_str());
     logon.Logon.Password.Length = static_cast<USHORT>(password.size() * sizeof(wchar_t));
     logon.Logon.Password.MaximumLength = logon.Logon.Password.Length + sizeof(wchar_t);
