@@ -1418,7 +1418,7 @@ pub fn set_remote_unlock_secret(user: &str, domain: &str, password: &str) -> Res
     };
     key.set_value("User", &user)?;
     key.set_value("Domain", &domain)?;
-    key.set_value("Secret", &blob)?;
+    key.set_value("Secret", &blob.as_slice())?;
     log::info!("Remote unlock secret stored for {domain}\\{user}");
     Ok(())
 }
