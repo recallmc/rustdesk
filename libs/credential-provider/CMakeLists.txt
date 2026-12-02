@@ -6,6 +6,7 @@ project(remote_unlock_credential_provider LANGUAGES CXX)
 add_library(remote_unlock_credential_provider SHARED
   provider.cpp
   store.cpp
+  exports.def
 )
 
 target_compile_features(remote_unlock_credential_provider PRIVATE cxx_std_17)
