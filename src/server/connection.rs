@@ -2631,6 +2631,17 @@ impl Connection {
         let mut restore_provider: Option<String> = None;
         #[cfg(windows)]
         let mut switch_error: Option<String> = None;
+        // When the credential provider is installed, hand the password to LogonUI instead of
+        // typing it: the provider renders a tile that Windows signs in with, so no text field has
+        // to be focused and nothing can be typed into the wrong window.
+        #[cfg(windows)]
+        if let Some(unlocked) = self.try_credential_provider_login(&password).await {
+            return if unlocked {
+                OsLoginOutcome::TypedUnlocked
+            } else {
+                OsLoginOutcome::TypedStillLocked
+            };
+        }
         #[cfg(windows)]
         // Password first: it is the credential most accounts really have, and a log showed a
         // stored account password being accepted only on the second attempt (the first one after
@@ -2724,6 +2735,75 @@ impl Connection {
         }
         log::info!("OS credential typed, but the session is still locked");
         OsLoginOutcome::TypedStillLocked
+    }
+
+    /// Signs in through the installed credential provider.
+    ///
+    /// Returns `None` when the provider is not registered, so the caller falls back to typing.
+    /// `Some(true)` means the session unlocked, `Some(false)` that the attempt did not.
+    #[cfg(windows)]
+    async fn try_credential_provider_login(&self, password: &str) -> Option<bool> {
+        if !crate::platform::remote_unlock_provider_registered() {
+            return None;
+        }
+        let (domain, user) = match crate::platform::last_logged_on_account() {
+            Some(value) => value,
+            None => {
+                crate::diagnostics::log("os-login", "credential provider: no last logged on user");
+                return None;
+            }
+        };
+        crate::diagnostics::log(
+            "os-login",
+            &format!("credential provider: handing the password over for {domain}\\{user}"),
+        );
+        if let Err(e) = crate::platform::set_remote_unlock_secret(&user, &domain, password) {
+            crate::diagnostics::log("os-login", &format!("credential provider: store failed: {e}"));
+            return None;
+        }
+        let switched = match crate::platform::switch_logon_screen_to(
+            crate::platform::REMOTE_UNLOCK_PROVIDER_GUID,
+        ) {
+            Ok(previous) => previous,
+            Err(e) => {
+                crate::diagnostics::log(
+                    "os-login",
+                    &format!("credential provider: switch failed: {e}"),
+                );
+                crate::platform::clear_remote_unlock_secret();
+                return None;
+            }
+        };
+        // LogonUI submits the tile on its own when a password is pending, so this only waits.
+        let mut unlocked = false;
+        for attempt in 0..20 {
+            time::sleep(Duration::from_millis(500)).await;
+            let still_locked = tokio::task::spawn_blocking(crate::platform::is_logon_screen)
+                .await
+                .unwrap_or(true);
+            if !still_locked {
+                crate::diagnostics::log(
+                    "os-login",
+                    &format!(
+                        "credential provider: session unlocked after {:.1}s",
+                        (attempt + 1) as f32 * 0.5
+                    ),
+                );
+                unlocked = true;
+                break;
+            }
+        }
+        crate::platform::clear_remote_unlock_secret();
+        if !unlocked {
+            crate::diagnostics::log("os-login", "credential provider: still locked, giving up");
+        }
+        if let Some(previous) = switched {
+            time::sleep(Duration::from_millis(1500)).await;
+            if let Err(e) = crate::platform::restore_logon_provider(&previous) {
+                crate::diagnostics::log("os-login", &format!("restore failed: {e}"));
+            }
+        }
+        Some(unlocked)
     }
 
     /// Types the stored credential once and reports whether the session unlocked.
