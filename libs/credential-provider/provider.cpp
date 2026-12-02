@@ -198,6 +198,12 @@ class CRemoteUnlockCredential final : public ICredentialProviderCredential2 {
     return *bitmap ? S_OK : E_FAIL;
   }
 
+  IFACEMETHODIMP GetSubmitButtonValue(DWORD, DWORD* adjacent_to) override {
+    if (!adjacent_to) return E_INVALIDARG;
+    *adjacent_to = 0;
+    return E_NOTIMPL;  // no submit button: selecting the tile is the action
+  }
+
   IFACEMETHODIMP GetCheckboxValue(DWORD, BOOL*, PWSTR*) override { return E_NOTIMPL; }
   IFACEMETHODIMP GetComboBoxValueCount(DWORD, DWORD*, DWORD*) override { return E_NOTIMPL; }
   IFACEMETHODIMP GetComboBoxValueAt(DWORD, DWORD, PWSTR*) override { return E_NOTIMPL; }
@@ -278,8 +284,8 @@ class CRemoteUnlockCredential final : public ICredentialProviderCredential2 {
     return DuplicateString(sid_, sid);
   }
 
- private:
-  ~CRemoteUnlockCredential() { provider_->Release(); }
+ public:
+  virtual ~CRemoteUnlockCredential() { provider_->Release(); }
 
   LONG refs_ = 1;
   CRemoteUnlockProvider* provider_;
