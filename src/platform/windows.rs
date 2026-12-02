@@ -1418,7 +1418,14 @@ pub fn set_remote_unlock_secret(user: &str, domain: &str, password: &str) -> Res
     };
     key.set_value("User", &user)?;
     key.set_value("Domain", &domain)?;
-    key.set_value("Secret", &blob.as_slice())?;
+    // winreg has no ToRegValue for bytes, so the binary value goes in raw.
+    key.set_raw_value(
+        "Secret",
+        &winreg::RegValue {
+            bytes: blob,
+            vtype: REG_BINARY,
+        },
+    )?;
     log::info!("Remote unlock secret stored for {domain}\\{user}");
     Ok(())
 }
