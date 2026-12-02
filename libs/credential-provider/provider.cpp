@@ -465,11 +465,11 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
   return TRUE;
 }
 
-extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void** ppv) {
+extern "C" HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void** ppv) {
   if (clsid != CLSID_RemoteUnlockProvider) return CLASS_E_CLASSNOTAVAILABLE;
   static CClassFactory* factory = new CClassFactory();
   if (!factory) return E_OUTOFMEMORY;
   return factory->QueryInterface(riid, ppv);
 }
 
-extern "C" __declspec(dllexport) HRESULT WINAPI DllCanUnloadNow() { return S_FALSE; }
+extern "C" HRESULT WINAPI DllCanUnloadNow() { return S_FALSE; }
