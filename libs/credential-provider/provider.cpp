@@ -96,7 +96,7 @@ HRESULT KerbLogonPack(ULONG message_type, bool with_logon_id, const std::wstring
   ZeroMemory(*buffer, *size);
 
   auto* logon = reinterpret_cast<KERB_INTERACTIVE_LOGON*>(*buffer);
-  logon->MessageType = message_type;
+  logon->MessageType = static_cast<KERB_LOGON_SUBMIT_TYPE>(message_type);
   if (with_logon_id) {
     auto* unlock = reinterpret_cast<KERB_INTERACTIVE_UNLOCK_LOGON*>(*buffer);
     unlock->LogonId.LowPart = 0;
