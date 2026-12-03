@@ -130,18 +130,26 @@ ULONG LookupPackage(const char* package_name, LONG* status) {
   return package;
 }
 
-// Negotiate first, MSV1_0 as a fallback: a machine that cannot resolve Negotiate still has NTLM,
-// and passing 0 to LogonUI only produces STATUS_INVALID_PARAMETER on the screen.
-ULONG ResolveAuthenticationPackage() {
+// Negotiate first, MSV1_0 as a fallback. The package number is whatever LSA reports -- 0 is a
+// valid id on some machines -- so success is decided by the status, never by the number. A failed
+// lookup writes 0xFFFFFFFF, which LogonUI turns into STATUS_NOT_SUPPORTED if it is passed on.
+bool ResolveAuthenticationPackage(ULONG* package) {
   LONG status = 0;
-  ULONG package = LookupPackage("Negotiate", &status);
-  LogProvider(L"package Negotiate -> %lu (status 0x%08lX)", package,
+  ULONG candidate = LookupPackage("Negotiate", &status);
+  LogProvider(L"package Negotiate -> %lu (status 0x%08lX)", candidate,
               static_cast<unsigned long>(status));
-  if (package != 0) return package;
-  package = LookupPackage("MSV1_0", &status);
-  LogProvider(L"package MSV1_0 -> %lu (status 0x%08lX)", package,
+  if (status == 0) {
+    *package = candidate;
+    return true;
+  }
+  candidate = LookupPackage("MSV1_0", &status);
+  LogProvider(L"package MSV1_0 -> %lu (status 0x%08lX)", candidate,
               static_cast<unsigned long>(status));
-  return package;
+  if (status == 0) {
+    *package = candidate;
+    return true;
+  }
+  return false;
 }
 
 }  // namespace
@@ -273,8 +281,8 @@ class CRemoteUnlockCredential final : public ICredentialProviderCredential2 {
       return hr;
     }
 
-    const ULONG authentication_package = ResolveAuthenticationPackage();
-    if (authentication_package == 0) {
+    ULONG authentication_package = 0;
+    if (!ResolveAuthenticationPackage(&authentication_package)) {
       LogProvider(L"GetSerialization: no authentication package, refusing to submit");
       if (status_text) DuplicateString(L"无法获取认证包", status_text);
       if (status_icon) *status_icon = CPSI_ERROR;
