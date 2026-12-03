@@ -78,36 +78,42 @@ HRESULT DuplicateString(const std::wstring& source, PWSTR* target) {
 }
 
 // Packs the logon structure the way LSA expects: the struct first, then the strings it points at.
-HRESULT KerbUnlockLogonPack(const KERB_INTERACTIVE_UNLOCK_LOGON& logon, BYTE** buffer,
-                            DWORD* size) {
-  const DWORD struct_size = sizeof(KERB_INTERACTIVE_UNLOCK_LOGON);
-  const DWORD user_bytes = logon.Logon.UserName.Length;
-  const DWORD domain_bytes = logon.Logon.LogonDomainName.Length;
-  const DWORD password_bytes = logon.Logon.Password.Length;
-  *size = struct_size + user_bytes + domain_bytes + password_bytes + 3 * sizeof(wchar_t);
+//
+// The logon scenario takes KERB_INTERACTIVE_LOGON; only the unlock scenario carries the LUID that
+// KERB_INTERACTIVE_UNLOCK_LOGON adds. Sending the unlock layout to a logon request makes LSA reject
+// the whole buffer with STATUS_INVALID_PARAMETER, which LogonUI shows as "参数错误".
+HRESULT KerbLogonPack(ULONG message_type, bool with_logon_id, const std::wstring& user,
+                      const std::wstring& domain, const std::wstring& password, BYTE** buffer,
+                      DWORD* size) {
+  const DWORD header_size = with_logon_id ? sizeof(KERB_INTERACTIVE_UNLOCK_LOGON)
+                                          : sizeof(KERB_INTERACTIVE_LOGON);
+  const DWORD user_bytes = static_cast<DWORD>(user.size() * sizeof(wchar_t));
+  const DWORD domain_bytes = static_cast<DWORD>(domain.size() * sizeof(wchar_t));
+  const DWORD password_bytes = static_cast<DWORD>(password.size() * sizeof(wchar_t));
+  *size = header_size + user_bytes + domain_bytes + password_bytes + 3 * sizeof(wchar_t);
   *buffer = static_cast<BYTE*>(CoTaskMemAlloc(*size));
   if (!*buffer) return E_OUTOFMEMORY;
+  ZeroMemory(*buffer, *size);
 
-  auto* packed = reinterpret_cast<KERB_INTERACTIVE_UNLOCK_LOGON*>(*buffer);
-  *packed = logon;
-  BYTE* cursor = *buffer + struct_size;
+  auto* logon = reinterpret_cast<KERB_INTERACTIVE_LOGON*>(*buffer);
+  logon->MessageType = message_type;
+  if (with_logon_id) {
+    auto* unlock = reinterpret_cast<KERB_INTERACTIVE_UNLOCK_LOGON*>(*buffer);
+    unlock->LogonId.LowPart = 0;
+    unlock->LogonId.HighPart = 0;
+  }
 
-  packed->Logon.UserName.Buffer = reinterpret_cast<LPWSTR>(cursor);
-  packed->Logon.UserName.Length = static_cast<USHORT>(user_bytes);
-  packed->Logon.UserName.MaximumLength = static_cast<USHORT>(user_bytes + sizeof(wchar_t));
-  memcpy(cursor, logon.Logon.UserName.Buffer, user_bytes);
-  cursor += user_bytes + sizeof(wchar_t);
-
-  packed->Logon.LogonDomainName.Buffer = reinterpret_cast<LPWSTR>(cursor);
-  packed->Logon.LogonDomainName.Length = static_cast<USHORT>(domain_bytes);
-  packed->Logon.LogonDomainName.MaximumLength = static_cast<USHORT>(domain_bytes + sizeof(wchar_t));
-  memcpy(cursor, logon.Logon.LogonDomainName.Buffer, domain_bytes);
-  cursor += domain_bytes + sizeof(wchar_t);
-
-  packed->Logon.Password.Buffer = reinterpret_cast<LPWSTR>(cursor);
-  packed->Logon.Password.Length = static_cast<USHORT>(password_bytes);
-  packed->Logon.Password.MaximumLength = static_cast<USHORT>(password_bytes + sizeof(wchar_t));
-  memcpy(cursor, logon.Logon.Password.Buffer, password_bytes);
+  BYTE* cursor = *buffer + header_size;
+  const std::wstring* fields[3] = {&domain, &user, &password};
+  UNICODE_STRING* targets[3] = {&logon->LogonDomainName, &logon->UserName, &logon->Password};
+  for (int i = 0; i < 3; ++i) {
+    const DWORD bytes = static_cast<DWORD>(fields[i]->size() * sizeof(wchar_t));
+    targets[i]->Buffer = reinterpret_cast<LPWSTR>(cursor);
+    targets[i]->Length = static_cast<USHORT>(bytes);
+    targets[i]->MaximumLength = static_cast<USHORT>(bytes + sizeof(wchar_t));
+    memcpy(cursor, fields[i]->c_str(), bytes);
+    cursor += bytes + sizeof(wchar_t);
+  }
   return S_OK;
 }
 
@@ -259,25 +265,12 @@ class CRemoteUnlockCredential final : public ICredentialProviderCredential2 {
     }
 
     const bool unlock = provider_->scenario() == CPUS_UNLOCK_WORKSTATION;
-    KERB_INTERACTIVE_UNLOCK_LOGON logon = {};
-    logon.Logon.MessageType = unlock ? KerbWorkstationUnlockLogon : KerbInteractiveLogon;
-    logon.Logon.UserName.Buffer = const_cast<LPWSTR>(user.c_str());
-    logon.Logon.UserName.Length = static_cast<USHORT>(user.size() * sizeof(wchar_t));
-    logon.Logon.UserName.MaximumLength = logon.Logon.UserName.Length + sizeof(wchar_t);
-    logon.Logon.LogonDomainName.Buffer = const_cast<LPWSTR>(domain.c_str());
-    logon.Logon.LogonDomainName.Length = static_cast<USHORT>(domain.size() * sizeof(wchar_t));
-    logon.Logon.LogonDomainName.MaximumLength = logon.Logon.LogonDomainName.Length + sizeof(wchar_t);
-    logon.Logon.Password.Buffer = const_cast<LPWSTR>(password.c_str());
-    logon.Logon.Password.Length = static_cast<USHORT>(password.size() * sizeof(wchar_t));
-    logon.Logon.Password.MaximumLength = logon.Logon.Password.Length + sizeof(wchar_t);
-    logon.LogonId.LowPart = 0;
-    logon.LogonId.HighPart = 0;
-
     BYTE* packed = nullptr;
     DWORD packed_size = 0;
-    const HRESULT hr = KerbUnlockLogonPack(logon, &packed, &packed_size);
+    const HRESULT hr = KerbLogonPack(unlock ? KerbWorkstationUnlockLogon : KerbInteractiveLogon,
+                                     unlock, user, domain, password, &packed, &packed_size);
     if (FAILED(hr)) {
-      LogProvider(L"KerbUnlockLogonPack failed: 0x%08lX", hr);
+      LogProvider(L"KerbLogonPack failed: 0x%08lX", hr);
       return hr;
     }
 
