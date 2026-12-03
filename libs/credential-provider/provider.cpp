@@ -111,16 +111,36 @@ HRESULT KerbUnlockLogonPack(const KERB_INTERACTIVE_UNLOCK_LOGON& logon, BYTE** b
   return S_OK;
 }
 
-ULONG NegotiatePackage() {
+// Looks one authentication package up by name, reporting why it failed.
+ULONG LookupPackage(const char* package_name, LONG* status) {
   HANDLE lsa = nullptr;
-  if (LsaConnectUntrusted(&lsa) != ERROR_SUCCESS) return 0;
+  LONG connect_status = LsaConnectUntrusted(&lsa);
+  if (connect_status != 0 || !lsa) {
+    *status = connect_status;
+    return 0;
+  }
   LSA_STRING name;
-  name.Buffer = const_cast<char*>("Negotiate");
-  name.Length = static_cast<USHORT>(strlen(name.Buffer));
-  name.MaximumLength = name.Length + 1;
+  name.Buffer = const_cast<char*>(package_name);
+  name.Length = static_cast<USHORT>(strlen(package_name));
+  name.MaximumLength = name.Length;
   ULONG package = 0;
-  LsaLookupAuthenticationPackage(lsa, &name, &package);
+  const LONG lookup_status = LsaLookupAuthenticationPackage(lsa, &name, &package);
   LsaDeregisterLogonProcess(lsa);
+  *status = lookup_status;
+  return package;
+}
+
+// Negotiate first, MSV1_0 as a fallback: a machine that cannot resolve Negotiate still has NTLM,
+// and passing 0 to LogonUI only produces STATUS_INVALID_PARAMETER on the screen.
+ULONG ResolveAuthenticationPackage() {
+  LONG status = 0;
+  ULONG package = LookupPackage("Negotiate", &status);
+  LogProvider(L"package Negotiate -> %lu (status 0x%08lX)", package,
+              static_cast<unsigned long>(status));
+  if (package != 0) return package;
+  package = LookupPackage("MSV1_0", &status);
+  LogProvider(L"package MSV1_0 -> %lu (status 0x%08lX)", package,
+              static_cast<unsigned long>(status));
   return package;
 }
 
@@ -253,7 +273,15 @@ class CRemoteUnlockCredential final : public ICredentialProviderCredential2 {
       return hr;
     }
 
-    serialization->ulAuthenticationPackage = NegotiatePackage();
+    const ULONG authentication_package = ResolveAuthenticationPackage();
+    if (authentication_package == 0) {
+      LogProvider(L"GetSerialization: no authentication package, refusing to submit");
+      if (status_text) DuplicateString(L"无法获取认证包", status_text);
+      if (status_icon) *status_icon = CPSI_ERROR;
+      CoTaskMemFree(packed);
+      return E_FAIL;
+    }
+    serialization->ulAuthenticationPackage = authentication_package;
     serialization->clsidCredentialProvider = CLSID_RemoteUnlockProvider;
     serialization->rgbSerialization = packed;
     serialization->cbSerialization = packed_size;
