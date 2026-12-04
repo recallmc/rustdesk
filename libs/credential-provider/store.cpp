@@ -134,6 +134,24 @@ bool ReadPendingSecret(std::wstring& user, std::wstring& domain, std::wstring& p
   return !password.empty();
 }
 
+bool ReadPendingPackage(unsigned long* package) {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, REMOTE_UNLOCK_KEY, 0, KEY_READ, &key) != ERROR_SUCCESS) {
+    return false;
+  }
+  DWORD value = 0;
+  DWORD bytes = sizeof(value);
+  DWORD type = 0;
+  const LONG result =
+      RegQueryValueExW(key, REMOTE_UNLOCK_VALUE_PACKAGE, nullptr, &type,
+                       reinterpret_cast<LPBYTE>(&value), &bytes);
+  RegCloseKey(key);
+  if (result != ERROR_SUCCESS || type != REG_DWORD) return false;
+  *package = value;
+  LogProvider(L"package from the service: %lu", value);
+  return true;
+}
+
 void ClearPendingSecret() {
   HKEY key = nullptr;
   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, REMOTE_UNLOCK_KEY, 0, KEY_SET_VALUE, &key) !=

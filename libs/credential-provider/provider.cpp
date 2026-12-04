@@ -327,7 +327,10 @@ class CRemoteUnlockCredential final : public ICredentialProviderCredential2 {
     }
 
     ULONG authentication_package = 0;
-    if (!ResolveAuthenticationPackage(&authentication_package)) {
+    // The service resolves this from a context that may hold SeTcbPrivilege; LogonUI's own lookup
+    // reports success with 0, which LSA then rejects.
+    const bool have_package = ReadPendingPackage(&authentication_package);
+    if (!have_package && !ResolveAuthenticationPackage(&authentication_package)) {
       LogProvider(L"GetSerialization: no authentication package, refusing to submit");
       if (status_text) DuplicateString(L"无法获取认证包", status_text);
       if (status_icon) *status_icon = CPSI_ERROR;

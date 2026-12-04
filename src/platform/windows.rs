@@ -1372,6 +1372,84 @@ pub fn remote_unlock_provider_registered() -> bool {
     .is_ok()
 }
 
+#[repr(C)]
+struct LsaString {
+    length: u16,
+    maximum_length: u16,
+    buffer: *mut u8,
+}
+
+#[link(name = "secur32")]
+extern "system" {
+    fn LsaConnectUntrusted(handle: *mut isize) -> i32;
+    fn LsaRegisterLogonProcess(
+        name: *const LsaString,
+        handle: *mut isize,
+        mode: *mut u32,
+    ) -> i32;
+    fn LsaLookupAuthenticationPackage(
+        handle: isize,
+        name: *const LsaString,
+        package: *mut u32,
+    ) -> i32;
+    fn LsaDeregisterLogonProcess(handle: isize) -> i32;
+}
+
+fn lsa_lookup(handle: isize, name: &[u8]) -> Option<u32> {
+    let lsa_name = LsaString {
+        length: name.len() as u16,
+        maximum_length: name.len() as u16,
+        buffer: name.as_ptr() as *mut u8,
+    };
+    let mut package = 0u32;
+    let status = unsafe { LsaLookupAuthenticationPackage(handle, &lsa_name, &mut package) };
+    if status == 0 {
+        Some(package)
+    } else {
+        None
+    }
+}
+
+/// Authentication package the logon screen can use, resolved from a context that may hold
+/// SeTcbPrivilege.
+///
+/// LogonUI runs with a restricted token: its own lookup reports success with package 0, and the
+/// credential provider has no way to ask again. The service does, so it resolves the id here and
+/// leaves it for the provider to read.
+pub fn resolve_logon_authentication_package() -> Option<u32> {
+    let negotiate = b"Negotiate";
+    let mut untrusted: isize = 0;
+    if unsafe { LsaConnectUntrusted(&mut untrusted) } == 0 {
+        let found = lsa_lookup(untrusted, negotiate);
+        unsafe { LsaDeregisterLogonProcess(untrusted) };
+        if let Some(package) = found {
+            if package != 0 {
+                log::info!("logon authentication package (untrusted): {package}");
+                return Some(package);
+            }
+        }
+    }
+    let mut process_name = b"RustDeskRemoteUnlock".to_vec();
+    let name = LsaString {
+        length: process_name.len() as u16,
+        maximum_length: process_name.len() as u16 + 1,
+        buffer: process_name.as_mut_ptr(),
+    };
+    let mut trusted: isize = 0;
+    let mut mode = 0u32;
+    let status = unsafe { LsaRegisterLogonProcess(&name, &mut trusted, &mut mode) };
+    if status != 0 {
+        log::info!("LsaRegisterLogonProcess failed: {status:#x}");
+        return None;
+    }
+    let found = lsa_lookup(trusted, negotiate);
+    unsafe { LsaDeregisterLogonProcess(trusted) };
+    if let Some(package) = found {
+        log::info!("logon authentication package (trusted): {package}");
+    }
+    found
+}
+
 /// Leaves `password` for the credential provider, protected with the machine key.
 ///
 /// The provider runs inside LogonUI as SYSTEM, which is also what this service runs as, so a
@@ -1429,6 +1507,9 @@ pub fn set_remote_unlock_secret(
         .unwrap_or(0)
         + ttl_secs;
     key.set_value("ExpiresAt", &expires_at)?;
+    if let Some(package) = resolve_logon_authentication_package() {
+        key.set_value("PackageId", &package)?;
+    }
     // winreg has no ToRegValue for bytes, so the binary value goes in raw.
     key.set_raw_value(
         "Secret",
