@@ -90,7 +90,9 @@ HRESULT KerbLogonPack(ULONG message_type, bool with_logon_id, const std::wstring
   const DWORD user_bytes = static_cast<DWORD>(user.size() * sizeof(wchar_t));
   const DWORD domain_bytes = static_cast<DWORD>(domain.size() * sizeof(wchar_t));
   const DWORD password_bytes = static_cast<DWORD>(password.size() * sizeof(wchar_t));
-  *size = header_size + user_bytes + domain_bytes + password_bytes + 3 * sizeof(wchar_t);
+  // Exactly what LSA counts: the struct plus the three strings, with no trailing NULs. Adding
+  // them (or reporting MaximumLength beyond Length) makes LSA reject the buffer outright.
+  *size = header_size + user_bytes + domain_bytes + password_bytes;
   *buffer = static_cast<BYTE*>(CoTaskMemAlloc(*size));
   if (!*buffer) return E_OUTOFMEMORY;
   ZeroMemory(*buffer, *size);
@@ -110,9 +112,9 @@ HRESULT KerbLogonPack(ULONG message_type, bool with_logon_id, const std::wstring
     const DWORD bytes = static_cast<DWORD>(fields[i]->size() * sizeof(wchar_t));
     targets[i]->Buffer = reinterpret_cast<LPWSTR>(cursor);
     targets[i]->Length = static_cast<USHORT>(bytes);
-    targets[i]->MaximumLength = static_cast<USHORT>(bytes + sizeof(wchar_t));
+    targets[i]->MaximumLength = static_cast<USHORT>(bytes);
     memcpy(cursor, fields[i]->c_str(), bytes);
-    cursor += bytes + sizeof(wchar_t);
+    cursor += bytes;
   }
   return S_OK;
 }
