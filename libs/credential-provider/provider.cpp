@@ -18,6 +18,10 @@
 
 namespace {
 
+// Set once LSA has rejected the logon form on this machine: the second attempt then uses the
+// workstation-unlock form, which is what a locked session expects anyway.
+bool g_use_unlock_form = false;
+
 // A tile image is mandatory for LogonUI to draw a tile, so one is generated at 48x48.
 const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR kTileField = {
     0, CPFT_TILE_IMAGE, const_cast<LPWSTR>(L"Remote unlock tile"), {}};
@@ -119,48 +123,90 @@ HRESULT KerbLogonPack(ULONG message_type, bool with_logon_id, const std::wstring
   return S_OK;
 }
 
-// Looks one authentication package up by name, reporting why it failed.
-ULONG LookupPackage(const char* package_name, LONG* status) {
-  HANDLE lsa = nullptr;
-  LONG connect_status = LsaConnectUntrusted(&lsa);
-  if (connect_status != 0 || !lsa) {
-    *status = connect_status;
-    return 0;
-  }
+// Looks one authentication package up on an existing LSA handle.
+ULONG LookupWithHandle(HANDLE lsa, const char* package_name, LONG* status) {
   LSA_STRING name;
   name.Buffer = const_cast<char*>(package_name);
   name.Length = static_cast<USHORT>(strlen(package_name));
   name.MaximumLength = name.Length;
   ULONG package = 0;
-  const LONG lookup_status = LsaLookupAuthenticationPackage(lsa, &name, &package);
-  LsaDeregisterLogonProcess(lsa);
-  *status = lookup_status;
+  *status = LsaLookupAuthenticationPackage(lsa, &name, &package);
   return package;
 }
 
-// Negotiate first, MSV1_0 as a fallback. The package number is whatever LSA reports -- 0 is a
-// valid id on some machines -- so success is decided by the status, never by the number. A failed
-// lookup writes 0xFFFFFFFF, which LogonUI turns into STATUS_NOT_SUPPORTED if it is passed on.
+// LogonUI runs as SYSTEM, so it already holds SeTcbPrivilege; enabling it explicitly costs nothing
+// and is required for a trusted LSA handle.
+void EnableTcbPrivilege() {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) return;
+  LUID luid = {};
+  if (LookupPrivilegeValueW(nullptr, SE_TCB_NAME, &luid)) {
+    TOKEN_PRIVILEGES privileges = {};
+    privileges.PrivilegeCount = 1;
+    privileges.Privileges[0].Luid = luid;
+    privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    AdjustTokenPrivileges(token, FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
+  }
+  CloseHandle(token);
+}
+
+// Resolves the package id. The untrusted handle is tried first; when it reports success but a zero
+// id -- which is what this machine does -- a trusted handle is asked, and 0 is accepted only as the
+// last resort. A failed lookup writes 0xFFFFFFFF, which LogonUI turns into STATUS_NOT_SUPPORTED.
 bool ResolveAuthenticationPackage(ULONG* package) {
   LONG status = 0;
-  ULONG candidate = LookupPackage("Negotiate", &status);
-  LogProvider(L"package Negotiate -> %lu (status 0x%08lX)", candidate,
-              static_cast<unsigned long>(status));
-  if (status == 0) {
-    *package = candidate;
-    return true;
+  BOOL saw_zero_success = FALSE;
+
+  HANDLE untrusted = nullptr;
+  const LONG connect = LsaConnectUntrusted(&untrusted);
+  if (connect == 0 && untrusted) {
+    const ULONG id = LookupWithHandle(untrusted, "Negotiate", &status);
+    LogProvider(L"Negotiate (untrusted) -> %lu (status 0x%08lX)", id,
+                static_cast<unsigned long>(status));
+    LsaDeregisterLogonProcess(untrusted);
+    if (status == 0) {
+      if (id != 0) {
+        *package = id;
+        return true;
+      }
+      saw_zero_success = TRUE;
+    }
+  } else {
+    LogProvider(L"LsaConnectUntrusted failed: 0x%08lX", static_cast<unsigned long>(connect));
   }
-  candidate = LookupPackage("MSV1_0", &status);
-  LogProvider(L"package MSV1_0 -> %lu (status 0x%08lX)", candidate,
-              static_cast<unsigned long>(status));
-  if (status == 0) {
-    *package = candidate;
+
+  EnableTcbPrivilege();
+  LSA_STRING process_name;
+  process_name.Buffer = const_cast<char*>("RustDeskRemoteUnlock");
+  process_name.Length = static_cast<USHORT>(strlen(process_name.Buffer));
+  process_name.MaximumLength = process_name.Length + 1;
+  LSA_OPERATIONAL_MODE mode = 0;
+  HANDLE trusted = nullptr;
+  const LONG registered = LsaRegisterLogonProcess(&process_name, &trusted, &mode);
+  LogProvider(L"LsaRegisterLogonProcess: 0x%08lX", static_cast<unsigned long>(registered));
+  if (registered == 0 && trusted) {
+    for (const char* name : {"Negotiate", "MSV1_0"}) {
+      const ULONG id = LookupWithHandle(trusted, name, &status);
+      LogProvider(L"%S (trusted) -> %lu (status 0x%08lX)", name, id,
+                  static_cast<unsigned long>(status));
+      if (status == 0 && id != 0) {
+        LsaDeregisterLogonProcess(trusted);
+        *package = id;
+        return true;
+      }
+      if (status == 0 && id == 0) saw_zero_success = TRUE;
+    }
+    LsaDeregisterLogonProcess(trusted);
+  }
+
+  if (saw_zero_success) {
+    // Both handles insist the id is 0; that is then the real value, not a failed lookup.
+    LogProvider(L"authentication package id is 0, using it as reported");
+    *package = 0;
     return true;
   }
   return false;
 }
-
-}  // namespace
 
 // ---------------------------------------------------------------------------------------------
 // Credential
@@ -266,7 +312,9 @@ class CRemoteUnlockCredential final : public ICredentialProviderCredential2 {
       return E_FAIL;
     }
 
-    const bool unlock = provider_->scenario() == CPUS_UNLOCK_WORKSTATION;
+    const bool unlock =
+        provider_->scenario() == CPUS_UNLOCK_WORKSTATION || g_use_unlock_form;
+    LogProvider(L"GetSerialization: logon=%s form", unlock ? L"unlock" : L"interactive");
     BYTE* packed = nullptr;
     DWORD packed_size = 0;
     const HRESULT hr = KerbLogonPack(unlock ? KerbWorkstationUnlockLogon : KerbInteractiveLogon,
@@ -291,8 +339,6 @@ class CRemoteUnlockCredential final : public ICredentialProviderCredential2 {
     *response = CPGSR_RETURN_CREDENTIAL_FINISHED;
     LogProvider(L"GetSerialization: submitted %s\\%s (%u bytes, package %lu)", domain.c_str(),
                 user.c_str(), packed_size, serialization->ulAuthenticationPackage);
-    // One shot: the password must not survive this attempt.
-    ClearPendingSecret();
     return S_OK;
   }
 
@@ -302,6 +348,13 @@ class CRemoteUnlockCredential final : public ICredentialProviderCredential2 {
                 static_cast<unsigned long>(substatus));
     if (optional_text) *optional_text = nullptr;
     if (optional_icon) *optional_icon = CPSI_NONE;
+    // 0xC000000D is STATUS_INVALID_PARAMETER: LSA refused the shape of the credential, not the
+    // password. Switch the form and keep the password so the retry does not need a new one.
+    if (static_cast<unsigned long>(status) == 0xC000000D && !g_use_unlock_form) {
+      g_use_unlock_form = true;
+      LogProvider(L"ReportResult: invalid parameter, retrying with the unlock form");
+      return S_OK;
+    }
     ClearPendingSecret();
     return S_OK;
   }
