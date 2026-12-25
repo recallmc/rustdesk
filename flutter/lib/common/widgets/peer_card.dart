@@ -261,7 +261,8 @@ class _PeerCardState extends State<_PeerCard>
     final colors = _frontN(peer.tags, 25)
         .map((e) => gFFI.abModel.getCurrentAbTagColor(e))
         .toList();
-    final mobileCard = stateGlobal.isPortrait.isTrue || isMobile;
+    // Read the Observable inside each Obx closure below: GetX throws when a builder reads none.
+    bool cardIsPortrait() => stateGlobal.isPortrait.isTrue || isMobile;
     return Tooltip(
       message: !(isDesktop || isWebDesktop)
           ? ''
@@ -271,16 +272,16 @@ class _PeerCardState extends State<_PeerCard>
       child: Stack(children: [
         Obx(
           () => deco == null
-              ? makeChild(mobileCard, peer)
+              ? makeChild(cardIsPortrait(), peer)
               : Container(
                   foregroundDecoration: deco.value,
-                  child: makeChild(mobileCard, peer),
+                  child: makeChild(cardIsPortrait(), peer),
                 ),
         ),
         if (colors.isNotEmpty)
           Obx(() => Positioned(
                 top: 2,
-                right: mobileCard ? 20 : 10,
+                right: cardIsPortrait() ? 20 : 10,
                 child: CustomPaint(
                   painter: TagPainter(radius: 3, colors: colors),
                 ),

@@ -263,7 +263,14 @@ class _PeersViewState extends State<_PeersView>
             // We should avoid too many rebuilds. Win10(Some machines) on Flutter 3.19.6.
             // Continious rebuilds of `ListView.builder` will cause memory leak.
             // Simple demo can reproduce this issue.
+            // MediaQuery dependency for the phone layout; resolved here so the Obx closure only
+            // deals with values.
+            final mobileLandscape = isMobileLandscape(context);
             final Widget child = Obx(() {
+              // GetX throws when an Obx builder reads no observable, so always touch the
+              // orientation/type state here before branching on the platform.
+              final portrait = stateGlobal.isPortrait.isTrue;
+              final uiType = peerCardUiType.value;
               final portraitList = ListView.builder(
                 itemCount: peers.length,
                 itemBuilder: (BuildContext context, int index) {
@@ -274,7 +281,7 @@ class _PeersViewState extends State<_PeersView>
               // On phones the orientation comes straight from the window, so the first frame after
               // a rotation already has the right list instead of waiting for the metrics callback.
               if (isMobile) {
-                if (!isMobileLandscape(context)) return portraitList;
+                if (!mobileLandscape) return portraitList;
                 // Phone in landscape: keep the same touch-friendly cards as portrait and let the
                 // column count follow the width, so a wide pane gets two or three columns while
                 // the row height still fits a short landscape window.
@@ -315,8 +322,8 @@ class _PeersViewState extends State<_PeersView>
                   );
                 });
               }
-              if (stateGlobal.isPortrait.isTrue) return portraitList;
-              return peerCardUiType.value == PeerUiType.list
+              if (portrait) return portraitList;
+              return uiType == PeerUiType.list
                   ? ListView.builder(
                       controller: _scrollController,
                       itemCount: peers.length,
