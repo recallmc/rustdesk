@@ -63,6 +63,19 @@ final isWebOnLinux = isWebOnLinux_;
 final isWebOnMacOs = isWebOnMacOS_;
 var isMobile = isAndroid || isIOS;
 var version = '';
+
+/// True on a phone held in landscape.
+///
+/// Read through `MediaQuery` so widgets rebuild as soon as the window crosses the orientation,
+/// without waiting for the platform metrics callback.
+bool isMobileLandscape(BuildContext context) {
+  if (!isMobile) return false;
+  final size = MediaQuery.of(context).size;
+  return size.width > size.height;
+}
+
+/// Smallest comfortable touch target for controls that sit tight in landscape.
+const double kCompactTouchTarget = 44.0;
 int androidVersion = 0;
 
 // Only used on Linux.

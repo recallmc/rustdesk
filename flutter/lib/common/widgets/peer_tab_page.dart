@@ -105,38 +105,59 @@ class _PeerTabPageState extends State<PeerTabPage>
     Widget selectionWrap(Widget widget) {
       return model.multiSelectionMode ? createMultiSelectionBar(model) : widget;
     }
+    final landscapeMobile = isMobileLandscape(context);
+    // Taller bar in landscape: the icons are touch targets, not mouse targets.
+    final tabBarHeight = landscapeMobile ? kCompactTouchTarget : 32.0;
 
-    return Column(
-      textBaseline: TextBaseline.ideographic,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Obx(() => SizedBox(
-              height: 32,
-              child: Container(
-                padding: stateGlobal.isPortrait.isTrue
-                    ? EdgeInsets.symmetric(horizontal: 2)
-                    : null,
-                child: selectionWrap(Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                        child: visibleContextMenuListener(
-                            _createSwitchBar(context))),
-                    if (stateGlobal.isPortrait.isTrue)
-                      ..._portraitRightActions(context)
-                    else
-                      ..._landscapeRightActions(context)
-                  ],
-                )),
-              ),
-            ).paddingOnly(right: stateGlobal.isPortrait.isTrue ? 0 : 12)),
-        _createPeersView(),
-      ],
-    );
+    return LayoutBuilder(builder: (context, constraints) {
+      final rowWidth = constraints.maxWidth;
+      // When the keyboard leaves almost nothing, drop the tab strip rather than overflowing the
+      // column; the selected tab itself lives in the shared model and returns with the strip.
+      final showTabBar = constraints.maxHeight >= 64;
+      return Column(
+        textBaseline: TextBaseline.ideographic,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (showTabBar)
+            KeyedSubtree(
+              key: const ValueKey('peer-tab-bar'),
+              child: Obx(() => SizedBox(
+                    height: tabBarHeight,
+                    child: Container(
+                      padding:
+                          (stateGlobal.isPortrait.isTrue || landscapeMobile)
+                              ? const EdgeInsets.symmetric(horizontal: 2)
+                              : null,
+                      child: selectionWrap(Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                              child: visibleContextMenuListener(
+                                  _createSwitchBar(context))),
+                          if (isMobile || stateGlobal.isPortrait.isTrue)
+                            ..._adaptiveRightActions(context, rowWidth)
+                          else
+                            ..._landscapeRightActions(context)
+                        ],
+                      )),
+                    ),
+                  ).paddingOnly(
+                      right: (stateGlobal.isPortrait.isTrue || landscapeMobile)
+                          ? 0
+                          : 12)),
+            ),
+          KeyedSubtree(
+            key: const ValueKey('peer-tab-peers'),
+            child: _createPeersView(),
+          ),
+        ],
+      );
+    });
   }
 
   Widget _createSwitchBar(BuildContext context) {
     final model = Provider.of<PeerTabModel>(context);
+    final mobileLandscape = isMobileLandscape(context);
     var counter = -1;
     return ReorderableListView(
         buildDefaultDragHandles: false,
@@ -170,9 +191,16 @@ class _PeerTabPageState extends State<PeerTabPage>
                         decoration: (hover.value
                             ? (selected ? decoBorder : deco)
                             : (selected ? decoBorder : null)),
+                        constraints: mobileLandscape
+                            ? const BoxConstraints(
+                                minWidth: kCompactTouchTarget,
+                                minHeight: kCompactTouchTarget)
+                            : null,
+                        alignment:
+                            mobileLandscape ? Alignment.center : null,
                         child: Icon(model.tabIcon(t), color: color)
                             .paddingSymmetric(horizontal: 4),
-                      ).paddingSymmetric(horizontal: 4),
+                      ).paddingSymmetric(horizontal: mobileLandscape ? 0 : 4),
                       onTap: isOptionFixed(kOptionPeerTabIndex)
                           ? null
                           : () async {
@@ -600,15 +628,19 @@ class _PeerTabPageState extends State<PeerTabPage>
     ];
   }
 
-  List<Widget> _portraitRightActions(BuildContext context) {
+  /// Right-hand actions that collapse into a "more" menu when the row is too narrow.
+  ///
+  /// Used on phones in both orientations; [rowWidth] is the width actually available to this
+  /// widget (the portrait call used to assume the full screen minus the page margins).
+  List<Widget> _adaptiveRightActions(BuildContext context, double rowWidth) {
     final model = Provider.of<PeerTabModel>(context);
-    final screenWidth = MediaQuery.of(context).size.width;
     final leftIconSize = Theme.of(context).iconTheme.size ?? 24;
     final leftActionsSize =
         (leftIconSize + (4 + 4) * 2) * model.visibleEnabledOrderedIndexs.length;
-    final availableWidth = screenWidth - 10 * 2 - leftActionsSize - 2 * 2;
+    final availableWidth = rowWidth - leftActionsSize - 2 * 2;
     final searchWidth = 120;
-    final otherActionWidth = 18 + 10;
+    // Touch-sized buttons are wider than mouse-sized ones, so reserve accordingly.
+    final otherActionWidth = isMobileLandscape(context) ? 46.0 : 18 + 10;
 
     dropDown(List<Widget> menus) {
       final padding = 6.0;
@@ -723,7 +755,7 @@ class _PeerSearchBarState extends State<PeerSearchBar> {
           extentOffset: peerSearchTextController.value.text.length);
     });
     return Obx(() => Container(
-          width: stateGlobal.isPortrait.isTrue ? 120 : 140,
+          width: (stateGlobal.isPortrait.isTrue || isMobile) ? 120 : 140,
           decoration: BoxDecoration(
             color: Theme.of(context).colorScheme.background,
             borderRadius: BorderRadius.circular(6),
@@ -993,6 +1025,7 @@ class RefreshWidgetState extends State<RefreshWidget> {
 
   @override
   Widget build(BuildContext context) {
+    final compactTouch = isMobileLandscape(context);
     final deco = BoxDecoration(
       color: Theme.of(context).colorScheme.background,
       borderRadius: BorderRadius.circular(6),
@@ -1008,6 +1041,11 @@ class RefreshWidgetState extends State<RefreshWidget> {
         child: Container(
           padding: EdgeInsets.all(4.0),
           margin: EdgeInsets.symmetric(horizontal: 1),
+          constraints: compactTouch
+              ? const BoxConstraints(
+                  minWidth: kCompactTouchTarget, minHeight: kCompactTouchTarget)
+              : null,
+          alignment: compactTouch ? Alignment.center : null,
           decoration: hover ? deco : null,
           child: InkWell(
               onTap: () {
@@ -1035,10 +1073,19 @@ Widget _hoverAction(
     RxBool? hoverableWhenfalse,
     EdgeInsetsGeometry padding = const EdgeInsets.all(4.0)}) {
   final hover = false.obs;
+  final compactTouch = isMobileLandscape(context);
   final deco = BoxDecoration(
     color: Theme.of(context).colorScheme.background,
     borderRadius: BorderRadius.circular(6),
   );
+  Widget content = Container(padding: padding, child: child);
+  if (compactTouch) {
+    content = ConstrainedBox(
+      constraints: const BoxConstraints(
+          minWidth: kCompactTouchTarget, minHeight: kCompactTouchTarget),
+      child: Center(widthFactor: 1, heightFactor: 1, child: content),
+    );
+  }
   return Tooltip(
     message: toolTip,
     child: Obx(
@@ -1050,7 +1097,7 @@ Widget _hoverAction(
               onHover: (value) => hover.value = value,
               onTap: onTap,
               onTapDown: onTapDown,
-              child: Container(padding: padding, child: child))),
+              child: content)),
     ),
   );
 }

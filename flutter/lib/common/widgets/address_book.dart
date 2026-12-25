@@ -83,7 +83,8 @@ class _AddressBookState extends State<AddressBook> {
                   border: Border.all(
                       color: Theme.of(context).colorScheme.background)),
               child: Container(
-                width: 200,
+                // Narrower on phones so the peer cards keep a usable width next to the sidebar.
+                width: isMobile ? 150 : 200,
                 height: double.infinity,
                 child: Column(
                   children: [
