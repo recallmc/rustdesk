@@ -61,7 +61,7 @@ class _PeerCardState extends State<_PeerCard>
     return Obx(() {
       // A phone keeps the touch-friendly card in both orientations; only desktop/web switch to
       // the compact mouse layout when the window is wider than tall.
-      final mobileCard = isMobile || stateGlobal.isPortrait.isTrue;
+      final mobileCard = stateGlobal.isPortrait.isTrue || isMobile;
       return mobileCard ? _buildPortrait() : _buildLandscape();
     });
   }
@@ -261,7 +261,7 @@ class _PeerCardState extends State<_PeerCard>
     final colors = _frontN(peer.tags, 25)
         .map((e) => gFFI.abModel.getCurrentAbTagColor(e))
         .toList();
-    final mobileCard = isMobile || stateGlobal.isPortrait.isTrue;
+    final mobileCard = stateGlobal.isPortrait.isTrue || isMobile;
     return Tooltip(
       message: !(isDesktop || isWebDesktop)
           ? ''
