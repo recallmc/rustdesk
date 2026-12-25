@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:bot_toast/bot_toast.dart';
@@ -635,16 +636,12 @@ class _PeerTabPageState extends State<PeerTabPage>
   List<Widget> _adaptiveRightActions(BuildContext context, double rowWidth) {
     final model = Provider.of<PeerTabModel>(context);
     final leftIconSize = Theme.of(context).iconTheme.size ?? 24;
-    final leftActionsSize =
-        (leftIconSize + (4 + 4) * 2) * model.visibleEnabledOrderedIndexs.length;
-    final availableWidth = rowWidth - leftActionsSize - 2 * 2;
-    final searchWidth = 120;
-    // Touch-sized buttons are wider than mouse-sized ones, so reserve accordingly.
-    final otherActionWidth = isMobileLandscape(context) ? 46.0 : 18 + 10;
+    final compactTouch = isMobileLandscape(context);
+    final textColor = Theme.of(context).textTheme.titleLarge?.color;
 
-    dropDown(List<Widget> menus) {
+    Widget dropDown(List<Widget> menus) {
       final padding = 6.0;
-      final textColor = Theme.of(context).textTheme.titleLarge?.color;
+      final actionWidth = compactTouch ? 46.0 : 28.0;
       return PullDownButton(
         buttonBuilder:
             (BuildContext context, Future<void> Function() showMenu) {
@@ -661,7 +658,7 @@ class _PeerTabPageState extends State<PeerTabPage>
           );
         },
         routeTheme: PullDownMenuRouteTheme(
-            width: menus.length * (otherActionWidth + padding * 2) * 1.0),
+            width: menus.length * (actionWidth + padding * 2) * 1.0),
         itemBuilder: (context) => [
           PullDownMenuEntryImpl(
             child: Row(
@@ -676,9 +673,7 @@ class _PeerTabPageState extends State<PeerTabPage>
       );
     }
 
-    // Always show search, refresh
-    List<Widget> actions = [
-      const PeerSearchBar(),
+    final List<Widget> always = [
       if (model.currentTab == PeerTabIndex.ab.index)
         _createRefresh(
             index: PeerTabIndex.ab, loading: gFFI.abModel.currentAbLoading),
@@ -691,6 +686,56 @@ class _PeerTabPageState extends State<PeerTabPage>
       if (model.currentTab != PeerTabIndex.recent.index) PeerSortDropdown(),
       if (_showWebConsole(model)) _openWebConsole(),
       if (model.currentTab == PeerTabIndex.ab.index) _toggleTags()
+    ];
+
+    if (compactTouch) {
+      // Landscape phone: every action is a 44 px target (46 with its margins), so decide from the
+      // real widths instead of the old portrait estimate. Reserve a full-width search field when
+      // actions are shown next to it, so expanding the search can never push the row over.
+      final tabsWidth =
+          model.visibleEnabledOrderedIndexs.length * kCompactTouchTarget;
+      final budget = math.max(0.0, rowWidth - 4 - tabsWidth);
+      const actionWidth = 46.0;
+      const expandedSearchWidth = 122.0;
+      if (budget < actionWidth) return <Widget>[];
+      if (budget < expandedSearchWidth + actionWidth) {
+        return [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: budget),
+            child: const PeerSearchBar(),
+          ),
+        ];
+      }
+      final pool = [...always, ...dynamicActions];
+      final result = <Widget>[
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: expandedSearchWidth),
+          child: const PeerSearchBar(),
+        ),
+      ];
+      final rest = budget - expandedSearchWidth;
+      if (pool.length * actionWidth <= rest) {
+        result.addAll(pool);
+      } else if (rest >= actionWidth) {
+        final fit = math.max(
+            0, math.min(pool.length, ((rest - actionWidth) / actionWidth).floor()));
+        result.addAll(pool.take(fit));
+        result.add(dropDown(pool.skip(fit).toList()));
+      }
+      return result;
+    }
+
+    // Portrait / web: original budget based on the screen width minus the page margins.
+    final leftActionsSize =
+        (leftIconSize + (4 + 4) * 2) * model.visibleEnabledOrderedIndexs.length;
+    final availableWidth = rowWidth - leftActionsSize - 2 * 2;
+    final searchWidth = 120;
+    final otherActionWidth = 18 + 10;
+
+    // Always show search, refresh
+    List<Widget> actions = [
+      const PeerSearchBar(),
+      ...always,
     ];
     final rightWidth = availableWidth -
         searchWidth -
