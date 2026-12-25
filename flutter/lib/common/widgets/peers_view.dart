@@ -263,33 +263,79 @@ class _PeersViewState extends State<_PeersView>
             // We should avoid too many rebuilds. Win10(Some machines) on Flutter 3.19.6.
             // Continious rebuilds of `ListView.builder` will cause memory leak.
             // Simple demo can reproduce this issue.
-            final Widget child = Obx(() => stateGlobal.isPortrait.isTrue
-                ? ListView.builder(
+            final Widget child = Obx(() {
+              final portraitList = ListView.builder(
+                itemCount: peers.length,
+                itemBuilder: (BuildContext context, int index) {
+                  return buildOnePeer(peers[index], true).marginOnly(
+                      top: index == 0 ? 0 : space / 2, bottom: space / 2);
+                },
+              );
+              // On phones the orientation comes straight from the window, so the first frame after
+              // a rotation already has the right list instead of waiting for the metrics callback.
+              if (isMobile) {
+                if (!isMobileLandscape(context)) return portraitList;
+                // Phone in landscape: keep the same touch-friendly cards as portrait and let the
+                // column count follow the width, so a wide pane gets two or three columns while
+                // the row height still fits a short landscape window.
+                return LayoutBuilder(
+                    builder: (BuildContext context, BoxConstraints constraints) {
+                  final width = constraints.maxWidth;
+                  final columns = width >= 720
+                      ? 3
+                      : width >= 440
+                          ? 2
+                          : 1;
+                  if (columns == 1) {
+                    return ListView.builder(
+                      controller: _scrollController,
+                      itemCount: peers.length,
+                      itemBuilder: (BuildContext context, int index) {
+                        return buildOnePeer(peers[index], true).marginOnly(
+                            top: index == 0 ? 0 : space / 2,
+                            bottom: space / 2);
+                      },
+                    );
+                  }
+                  return GridView.builder(
+                    controller: _scrollController,
+                    padding: EdgeInsets.zero,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: columns,
+                      mainAxisSpacing: space,
+                      crossAxisSpacing: space,
+                      // Card height in `_buildPortrait` (8 + 50 + 8) plus a little slack for
+                      // larger system font scales.
+                      mainAxisExtent: 70,
+                    ),
                     itemCount: peers.length,
                     itemBuilder: (BuildContext context, int index) {
-                      return buildOnePeer(peers[index], true).marginOnly(
-                          top: index == 0 ? 0 : space / 2, bottom: space / 2);
+                      return buildOnePeer(peers[index], true);
                     },
-                  )
-                : peerCardUiType.value == PeerUiType.list
-                    ? ListView.builder(
-                        controller: _scrollController,
-                        itemCount: peers.length,
-                        itemBuilder: (BuildContext context, int index) {
-                          return buildOnePeer(peers[index], false).marginOnly(
-                              right: space,
-                              top: index == 0 ? 0 : space / 2,
-                              bottom: space / 2);
-                        },
-                      )
-                    : DynamicGridView.builder(
-                        gridDelegate: SliverGridDelegateWithWrapping(
-                            mainAxisSpacing: space / 2,
-                            crossAxisSpacing: space),
-                        itemCount: peers.length,
-                        itemBuilder: (BuildContext context, int index) {
-                          return buildOnePeer(peers[index], false);
-                        }));
+                  );
+                });
+              }
+              if (stateGlobal.isPortrait.isTrue) return portraitList;
+              return peerCardUiType.value == PeerUiType.list
+                  ? ListView.builder(
+                      controller: _scrollController,
+                      itemCount: peers.length,
+                      itemBuilder: (BuildContext context, int index) {
+                        return buildOnePeer(peers[index], false).marginOnly(
+                            right: space,
+                            top: index == 0 ? 0 : space / 2,
+                            bottom: space / 2);
+                      },
+                    )
+                  : DynamicGridView.builder(
+                      gridDelegate: SliverGridDelegateWithWrapping(
+                          mainAxisSpacing: space / 2,
+                          crossAxisSpacing: space),
+                      itemCount: peers.length,
+                      itemBuilder: (BuildContext context, int index) {
+                        return buildOnePeer(peers[index], false);
+                      });
+            });
 
             if (updateEvent == UpdateEvent.load) {
               _curPeers.clear();

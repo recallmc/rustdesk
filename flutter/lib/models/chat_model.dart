@@ -166,12 +166,10 @@ class ChatModel with ChangeNotifier {
     if (chatIconOverlayEntry != null) {
       chatIconOverlayEntry!.remove();
     }
-    // mobile check navigationBar
-    final bar = navigationBarKey.currentWidget;
-    if (bar != null) {
-      if ((bar as BottomNavigationBar).currentIndex == 1) {
-        return;
-      }
+    // Skip the floating icon while the chat tab is already the visible one. Checked through the
+    // home page state rather than the bottom bar widget, which is absent in mobile landscape.
+    if (HomePage.homeKey.currentState?.isChatPageCurrentTab == true) {
+      return;
     }
 
     final overlayState = _blockableOverlayState.state;

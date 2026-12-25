@@ -746,11 +746,9 @@ class ConnectionManager extends StatelessWidget {
                                   onPressed: () {
                                     gFFI.chatModel.changeCurrentKey(
                                         MessageKey(client.peerId, client.id));
-                                    final bar = navigationBarKey.currentWidget;
-                                    if (bar != null) {
-                                      bar as BottomNavigationBar;
-                                      bar.onTap!(1);
-                                    }
+                                    // Goes through the home page so the shortcut also works
+                                    // with the landscape side rail, where no bottom bar exists.
+                                    HomePage.homeKey.currentState?.selectTab(1);
                                   },
                                   icon: unreadTopRightBuilder(
                                       client.unreadChatMessageCount)))

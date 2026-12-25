@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:auto_size_text_field/auto_size_text_field.dart';
 import 'package:flutter/material.dart';
@@ -48,6 +49,10 @@ class _ConnectionPageState extends State<ConnectionPage> {
 
   final AllPeersLoader _allPeersLoader = AllPeersLoader();
 
+  /// Keeps the peer list (tab selection, search drawer, scroll position) alive when the phone
+  /// rotates and the page moves it from the portrait sliver layout into the landscape panes.
+  final GlobalKey _peerTabKey = GlobalKey();
+
   StreamSubscription? _uniLinksSubscription;
 
   // https://github.com/flutter/flutter/issues/157244
@@ -82,6 +87,9 @@ class _ConnectionPageState extends State<ConnectionPage> {
   @override
   Widget build(BuildContext context) {
     Provider.of<FfiModel>(context);
+    if (isMobileLandscape(context)) {
+      return _buildMobileLandscape(context);
+    }
     return CustomScrollView(
       slivers: [
         SliverList(
@@ -92,10 +100,65 @@ class _ConnectionPageState extends State<ConnectionPage> {
         ])),
         SliverFillRemaining(
           hasScrollBody: true,
-          child: PeerTabPage(),
+          child: _buildPeerTabPage(),
         )
       ],
     ).marginOnly(top: 2, left: 10, right: 10);
+  }
+
+  Widget _buildPeerTabPage() => PeerTabPage(key: _peerTabKey);
+
+  /// Landscape layout for phones.
+  ///
+  /// Rotating gives plenty of width and very little height, so the ID form (the only way to start
+  /// a connection) and the peer list sit next to each other: the form in a narrow scrollable
+  /// column and the list in the remaining width. Narrow windows (split screen) keep a compact
+  /// stacked layout instead of squeezing two columns.
+  Widget _buildMobileLandscape(BuildContext context) {
+    final showUpdateBanner = !bind.isCustomClient() && !isIOS;
+    return LayoutBuilder(builder: (context, constraints) {
+      final width = constraints.maxWidth;
+      final updateBanner = showUpdateBanner
+          ? Obx(() => _buildUpdateUI(stateGlobal.updateUrl.value, compact: true))
+          : const SizedBox.shrink();
+      final header = _buildRemoteIDTextField(compact: true);
+      if (width < 520) {
+        return Padding(
+          padding: const EdgeInsets.only(top: 2, left: 10, right: 10),
+          child: Column(
+            children: [
+              updateBanner,
+              header,
+              Expanded(child: _buildPeerTabPage()),
+            ],
+          ),
+        );
+      }
+      final leftWidth = (width * 0.32).clamp(210.0, 320.0).toDouble();
+      return Padding(
+        padding: const EdgeInsets.only(top: 2, left: 10, right: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: leftWidth,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    updateBanner,
+                    header,
+                  ],
+                ),
+              ),
+            ),
+            const VerticalDivider(width: 13, thickness: 1),
+            Expanded(child: _buildPeerTabPage()),
+          ],
+        ),
+      );
+    });
   }
 
   /// Callback for the connect button.
@@ -121,7 +184,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
 
   /// UI for software update.
   /// If _updateUrl] is not empty, shows a button to update the software.
-  Widget _buildUpdateUI(String updateUrl) {
+  Widget _buildUpdateUI(String updateUrl, {bool compact = false}) {
     return updateUrl.isEmpty
         ? const SizedBox(height: 0)
         : InkWell(
@@ -136,7 +199,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
                 alignment: AlignmentDirectional.center,
                 width: double.infinity,
                 color: Colors.pinkAccent,
-                padding: const EdgeInsets.symmetric(vertical: 12),
+                padding: EdgeInsets.symmetric(vertical: compact ? 8 : 12),
                 child: Text(translate('Download new version'),
                     style: const TextStyle(
                         color: Colors.white, fontWeight: FontWeight.bold))));
@@ -144,11 +207,16 @@ class _ConnectionPageState extends State<ConnectionPage> {
 
   /// UI for the remote ID TextField.
   /// Search for a peer and connect to it if the id exists.
-  Widget _buildRemoteIDTextField() {
+  Widget _buildRemoteIDTextField({bool compact = false}) {
+    final fieldHeight = compact ? 60.0 : 84.0;
+    final actionSize = compact ? 52.0 : 60.0;
+    final fontSize = compact ? 22.0 : 30.0;
+    final minFontSize = compact ? 13.0 : 18.0;
+    final labelFontSize = compact ? 13.0 : 16.0;
     final w = SizedBox(
-      height: 84,
+      height: fieldHeight,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+        padding: EdgeInsets.symmetric(vertical: compact ? 4 : 8, horizontal: 2),
         child: Ink(
           decoration: BoxDecoration(
             color: Theme.of(context).cardColor,
@@ -158,7 +226,8 @@ class _ConnectionPageState extends State<ConnectionPage> {
             children: <Widget>[
               Expanded(
                 child: Container(
-                  padding: const EdgeInsets.only(left: 16, right: 16),
+                  padding: EdgeInsets.only(
+                      left: compact ? 12 : 16, right: compact ? 12 : 16),
                   child: RawAutocomplete<Peer>(
                     optionsBuilder: (TextEditingValue textEditingValue) {
                       if (textEditingValue.text == '') {
@@ -219,7 +288,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
                       return AutoSizeTextField(
                         controller: fieldTextEditingController,
                         focusNode: fieldFocusNode,
-                        minFontSize: 18,
+                        minFontSize: minFontSize,
                         autocorrect: false,
                         enableSuggestions: false,
                         keyboardType: TextInputType.visiblePassword,
@@ -230,7 +299,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
                         style: const TextStyle(
                           fontFamily: 'WorkSans',
                           fontWeight: FontWeight.bold,
-                          fontSize: 30,
+                          fontSize: fontSize,
                           color: MyTheme.idColor,
                         ),
                         decoration: InputDecoration(
@@ -242,9 +311,9 @@ class _ConnectionPageState extends State<ConnectionPage> {
                             fontSize: 16,
                             color: MyTheme.darkGray,
                           ),
-                          labelStyle: const TextStyle(
+                          labelStyle: TextStyle(
                             fontWeight: FontWeight.w600,
-                            fontSize: 16,
+                            fontSize: labelFontSize,
                             letterSpacing: 0.2,
                             color: MyTheme.darkGray,
                           ),
@@ -274,6 +343,8 @@ class _ConnectionPageState extends State<ConnectionPage> {
                         maxHeight = 193;
                       }
                       maxHeight = maxHeight.clamp(0, 200);
+                      final maxWidth = math.min(
+                          320.0, MediaQuery.of(context).size.width - 48);
                       return Align(
                           alignment: Alignment.topLeft,
                           child: Container(
@@ -293,7 +364,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
                                       child: ConstrainedBox(
                                           constraints: BoxConstraints(
                                             maxHeight: maxHeight,
-                                            maxWidth: 320,
+                                            maxWidth: maxWidth,
                                           ),
                                           child: _allPeersLoader
                                                       .peers.isEmpty &&
@@ -332,11 +403,12 @@ class _ConnectionPageState extends State<ConnectionPage> {
                         icon: Icon(Icons.clear, color: MyTheme.darkGray)),
                   )),
               SizedBox(
-                width: 60,
-                height: 60,
+                width: actionSize,
+                height: actionSize,
                 child: IconButton(
-                  icon: const Icon(Icons.arrow_forward,
-                      color: MyTheme.darkGray, size: 45),
+                  icon: Icon(Icons.arrow_forward,
+                      color: MyTheme.darkGray,
+                      size: compact ? 36 : 45),
                   onPressed: onConnect,
                 ),
               ),

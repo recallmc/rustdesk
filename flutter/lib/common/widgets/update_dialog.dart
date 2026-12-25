@@ -36,6 +36,7 @@ class _UpdateMessageDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final upToDate = result.status == UpdateCheckStatus.upToDate;
     return AlertDialog(
+      scrollable: true,
       title: Text(translate(upToDate ? 'Already up to date' : 'Update check failed')),
       content: Text(
         upToDate
@@ -180,6 +181,10 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      // Keeps the buttons reachable when a landscape keyboard or a short window leaves little
+      // vertical room for the dialog.
+      scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 16),
       title: Text('${translate('New version')} ${widget.result.latestVersion}'),
       content: Column(
         mainAxisSize: MainAxisSize.min,

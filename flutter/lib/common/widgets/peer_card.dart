@@ -58,8 +58,12 @@ class _PeerCardState extends State<_PeerCard>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return Obx(() =>
-        stateGlobal.isPortrait.isTrue ? _buildPortrait() : _buildLandscape());
+    return Obx(() {
+      // A phone keeps the touch-friendly card in both orientations; only desktop/web switch to
+      // the compact mouse layout when the window is wider than tall.
+      final mobileCard = stateGlobal.isPortrait.isTrue || isMobile;
+      return mobileCard ? _buildPortrait() : _buildLandscape();
+    });
   }
 
   Widget gestureDetector({required Widget child}) {
@@ -257,6 +261,7 @@ class _PeerCardState extends State<_PeerCard>
     final colors = _frontN(peer.tags, 25)
         .map((e) => gFFI.abModel.getCurrentAbTagColor(e))
         .toList();
+    final mobileCard = stateGlobal.isPortrait.isTrue || isMobile;
     return Tooltip(
       message: !(isDesktop || isWebDesktop)
           ? ''
@@ -266,16 +271,16 @@ class _PeerCardState extends State<_PeerCard>
       child: Stack(children: [
         Obx(
           () => deco == null
-              ? makeChild(stateGlobal.isPortrait.isTrue, peer)
+              ? makeChild(mobileCard, peer)
               : Container(
                   foregroundDecoration: deco.value,
-                  child: makeChild(stateGlobal.isPortrait.isTrue, peer),
+                  child: makeChild(mobileCard, peer),
                 ),
         ),
         if (colors.isNotEmpty)
           Obx(() => Positioned(
                 top: 2,
-                right: stateGlobal.isPortrait.isTrue ? 20 : 10,
+                right: mobileCard ? 20 : 10,
                 child: CustomPaint(
                   painter: TagPainter(radius: 3, colors: colors),
                 ),
