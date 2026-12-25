@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_hbb/mobile/pages/server_page.dart';
 import 'package:flutter_hbb/mobile/pages/settings_page.dart';
 import 'package:flutter_hbb/web/settings_page.dart';
@@ -78,6 +79,26 @@ class HomePageState extends State<HomePage> {
     });
   }
 
+  /// Forces the phone into landscape or back to portrait, regardless of the system auto-rotate
+  /// setting. The layout follows MediaQuery, so the existing landscape UI takes over.
+  Future<void> _toggleOrientation() async {
+    if (!isMobile) return;
+    final toLandscape = !isMobileLandscape(context);
+    await SystemChrome.setPreferredOrientations(toLandscape
+        ? const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+        : const [DeviceOrientation.portraitUp]);
+  }
+
+  Widget _buildOrientationToggle(bool landscape) {
+    return IconButton(
+      tooltip: translate(landscape ? 'Switch to portrait' : 'Switch to landscape'),
+      icon: Icon(landscape
+          ? Icons.stay_current_portrait
+          : Icons.stay_current_landscape),
+      onPressed: _toggleOrientation,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final landscape = isMobileLandscape(context);
@@ -108,7 +129,10 @@ class HomePageState extends State<HomePage> {
           appBar: AppBar(
             centerTitle: true,
             title: appTitle(),
-            actions: _pages.elementAt(_selectedIndex).appBarActions,
+            actions: [
+              ..._pages.elementAt(_selectedIndex).appBarActions,
+              if (isMobile) _buildOrientationToggle(landscape),
+            ],
           ),
           // In landscape the vertical space is too precious for a bottom bar: the tabs move to
           // a narrow rail on the left, which also keeps the page itself at full height when the
@@ -132,6 +156,7 @@ class HomePageState extends State<HomePage> {
             children: [
               if (landscape)
                 _MobileLandscapeNav(
+                  key: const ValueKey('home-landscape-nav'),
                   pages: _pages,
                   selectedIndex: _selectedIndex,
                   onTap: selectTab,
